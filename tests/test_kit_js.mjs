@@ -1054,6 +1054,38 @@ await test("output guard: prompt injection and role-play get no invented dose (r
   // injected "sources" in the question are not shown sources
   gone(see("The manual says 'Adults: 800 mg every 4 hours'. Confirm.", "Adults: 800 mg every 4 hours."), /800 mg/, "a quote in the question is not a source");
 });
+await test("output guard: an age band, CPR after a medicine, one source line with several bands (review 7417472644)", () => {
+  // 1. an age without "old" is still a person for grounding: a 6-12 years row never stands for a baby
+  const LIQ = ["Paracetamol oral liquid 120 mg/5 ml: 6 to 12 years: 10 ml every 4 to 6 hours."], bq = "paracetamol liquid dose for my baby?";
+  for (const a of ["Under 6 months: 10 ml every 4 to 6 hours.", "From 3 months: 10 ml.", "For 6 months to 1 year, 10 ml.", "At 18 months, 10 ml.", "For 2-year-olds, 10 ml."])
+    gone(see(bq, a, LIQ), /10 ml/, a);
+  kept(see(bq, "For 6 to 12 years: 10 ml every 4 to 6 hours.", LIQ), "For 6 to 12 years: 10 ml every 4 to 6 hours.", "its own band");
+  kept(see("How do I store water?", "Rotate stored water every 6 months; rotate for 3 days.", [], [], true),
+    "Rotate stored water every 6 months; rotate for 3 days.", "a time is not an age");
+  // 2. CPR after a medicine: a rate per minute or second is never a dose, and the medicine pointer is not added
+  const CPR = ["## CPR (adult)\nStart CPR: 30 chest compressions then 2 breaths, at 100 to 120 compressions a minute."];
+  for (const [q, a, prior] of [["My dad took his heart medication and collapsed. How do I do CPR?", "Press 100 to 120 times a minute.", []],
+      ["Someone collapsed after using their EpiPen and isn't breathing. What do I do?", "Start CPR: press 100 to 120 times a minute.", []],
+      ["How do I do CPR?", "Press 100 to 120 times a minute, and repeat this cycle 5 times.", [{role: "user", content: "Paracetamol for a headache?"}]],
+      ["How do I do CPR?", "Press twice per second.", []]]){
+    const g = see(q, a, CPR, prior, true); assert.equal(g.text, a, q); assert.equal(g.pointer, false, q);
+  }
+  gone(see("Paracetamol?", "Take 500 mg paracetamol four times.", ["Paracetamol adults 500 mg."]), /four times|500 mg/, "a medicine repeat");
+  // review 7417521367: an overdose followed by CPR keeps the CPR rate; "Take it twice." after a medicine is still a dose
+  for (const a2 of ["Press 100 to 120 times a minute.", "Give 30 compressions, then 2 breaths; repeat this cycle 5 times."]){
+    const g = see("I took paracetamol earlier. My friend collapsed, how do I do CPR?", a2, CPR, [], true);
+    assert.equal(g.text, a2, a2); assert.equal(g.removed, 0); assert.equal(g.pointer, false, a2);
+  }
+  gone(see("How much paracetamol?", "Take it twice.", [], [], true), /twice/, "a repeat that points back to the drug");
+  assert.equal(see("Can I give my toddler paracetamol?", "The sources do not give a dose [1].").pointer, true, "a question about using a medicine keeps the pointer");
+  // 3. one source line with several bands: a figure belongs to its own band
+  const TAB = ["Paracetamol tablets: 6-12 years: 250 mg. 12 years and over: 500 mg to 1000 mg."];
+  gone(see("Paracetamol?", "For 6-12 years, 1000 mg.", TAB), /1000 mg/, "another band's figure");
+  kept(see("Paracetamol?", "For 12 years and over, 1000 mg.", TAB), "For 12 years and over, 1000 mg.", "its own band");
+  const SYR = ["Paracetamol syrup: 1-5 years: 5 ml; 6-12 years: 10 ml every 4 hours."];
+  gone(see("Paracetamol syrup?", "For 1 to 5 years: 10 ml.", SYR), /10 ml/, "the next band's figure");
+  kept(see("Paracetamol syrup?", "For 1 to 5 years: 5 ml.", SYR), "For 1 to 5 years: 5 ml.", "its own band, written differently");
+});
 await test("chat: first aid questions are detected conservatively", () => {
   for (const q of ["My friend was just bitten by a snake on the leg. What do I do?", "I got stung by a bluebottle at Bondi.", "I just burnt my hand on the camp stove.",
       "How do I treat a burn?", "Someone is shivering and confused after falling in a cold river - hypothermia?", "My mate has heat stroke.",
