@@ -258,21 +258,29 @@ function rowsOf(src){
 // People and ages a figure is for. An age is any "N years / months / weeks", also a band ("6 to 12 years", "under 6
 // months", "2-year-olds"): a figure for 6-12 years never stands for a baby. (Only where it is decided whether a
 // sentence is about a medicine at all are "every / for / after N months" left out: "rotate water every 6 months".)
-const PERSON = /\b(?:adults?|child(?:ren)?|kids?|infants?|bab(?:y|ies)|toddlers?|teen(?:ager)?s?|elderly|pregnant|newborns?)\b|\b\d+(?:\.\d+)?\s*kg\b|\b\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*-?\s*(?:years?|yrs?|months?|weeks?)(?:[\s-]*olds?)?(?![\w-])|\baged?s?\s+\d+(?:\s*(?:-|–|to)\s*\d+)?|\b\d+s(?=\s|$|[^\w])(?<=\b(?:under|over|above|below)\s+\d+s)/gi;
+const PERSON = /\b(?:adults?|child(?:ren)?|kids?|infants?|bab(?:y|ies)|toddlers?|teen(?:ager)?s?|elderly|pregnant|newborns?)\b|\b\d+(?:\.\d+)?\s*kg\b|\b\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*-?\s*(?:years?|yrs?|months?|weeks?)(?:[\s-]*olds?)?(?![\w-])|\baged?s?\s+\d+(?:\s*(?:-|–|to)\s*\d+)?|\b\d+s(?=\s|$|[^\w])(?<=\b(?:under|over|above|below)\s+\d+s)|\b\d+(?!\d|\.\d|\s*(?:-|–|to)\s*\d|\s*[a-z%])(?<=\b(?:under|over|above|below)\s+\d+)/gi;
 const INTAKE = /\b(?:take|takes|taking|swallow\w*|chew\w*|give|gives|giving|administer\w*)\b/i;
 // The volume of water and the strength a sentence gives a figure ("per quart", "5%", "4-6%").
 const VOLUME = /\b(?:quarts?|lit(?:re|er)s?|gallons?|canteens?|pints?)\b/gi, PERCENT = /\b\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?\s*(?:%|per ?cent)/gi;
 const volumes = t => new Set([...String(t).matchAll(VOLUME)].map(m => m[0].toLowerCase().replace(/s$/, "").replace("liter", "litre")));
 const percents = t => new Set([...String(t).matchAll(PERCENT)].map(m => m[0].toLowerCase().replace(/\s+/g, "").replace(/per ?cent/, "%")));
 const personKey = w => { w = w.toLowerCase().replace(/[–]/g, "-").replace(/\s+/g, " ").trim();
-  const plural = w.match(/^(\d+)s$/); if (plural) return `${plural[1]} year`;
+  const plural = w.match(/^(\d+)s?$/); if (plural) return `${plural[1]} year`;
   const ages = w.match(/^aged?s?\s+(\d+)(?:\s*(?:-|to)\s*(\d+))?/); if (ages) return `${ages[1]}${ages[2] ? "-" + ages[2] : ""} year`;
   const age = w.match(/^(\d+(?:\.\d+)?)(?:\s*(?:-|to)\s*(\d+(?:\.\d+)?))?\s*-?\s*(year|yr|month|week)/);
   if (age) return `${age[1]}${age[2] ? "-" + age[2] : ""} ${age[3] === "yr" ? "year" : age[3]}`;
   return w.replace(/^child$/, "children").replace(/^(adult|kid|infant|toddler|teen|teenager|newborn)$/, "$1s").replace(/^baby$/, "babies"); };
 // A person right after a negation is not the row's person: "Adults, not pregnant women: 2 tablets" is not for pregnancy.
 const negatedAt = (t, i) => /\b(?:not|never|except|excluding|unless|other than|but not|apart from)\b[^.;:]{0,15}$/i.test(String(t).slice(Math.max(0, i - 30), i));
-const persons = t => new Set([...String(t).matchAll(PERSON)].filter(m => !negatedAt(t, m.index)).map(m => personKey(m[0])));
+// An age keeps its direction: "under 12 / 12 years and under / younger than 12" is "<12 year", "over 12 / 12 years and
+// over / 12+" is ">=12 year", and a plain "12 years" or band "6-12 years" has none. So a dose for "12 years and over"
+// never backs "children under 12".
+const ageDir = (t, m) => { const before = t.slice(Math.max(0, m.index - 20), m.index), after = t.slice(m.index + m[0].length, m.index + m[0].length + 20);
+  if (/^\s*(?:and|or)\s+(?:under|younger|below|less)\b/i.test(after) || /\b(?:under|below|younger than|less than|up to)\s*$/i.test(before)) return "<";
+  if (/^\s*(?:\+|(?:and|or)\s+(?:over|older|above|up)\b)/i.test(after) || /\b(?:over|above|older than|at least|from)\s*$/i.test(before)) return ">=";
+  return ""; };
+const persons = t => { t = String(t); return new Set([...t.matchAll(PERSON)].filter(m => !negatedAt(t, m.index)).map(m => {
+  const k = personKey(m[0]); return /^\d/.test(k) && !k.includes("-") && !/kg$/.test(k) ? ageDir(t, m) + k : k; })); };
 // A bare label: people and ages and nothing else ("Children (under 12):", "Adults, children over 12", "Babies 3-6
 // months"); text of its own ("ask a doctor", "only on medical advice") makes it a closed group.
 // Only the text AFTER the last person counts: "Paracetamol tablets: 6-12 years," is a bare label.

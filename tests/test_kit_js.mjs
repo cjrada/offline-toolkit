@@ -1159,6 +1159,21 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
     gone(see("Paracetamol?", bad, src2), /tablet/, line + " / " + bad);
     kept(see("Paracetamol?", good, src2), good, line + " / " + good);
   }
+  // review 7418886091: an age keeps its direction ("under 12" is not "12 and over"); a bare "under / over N" is an age
+  for (const [line, bad] of [
+      ["Adults and children 12 years and over: 2 tablets every 4 to 6 hours.", "For children under 12 years, 2 tablets every 4 to 6 hours."],
+      ["Adults and children 12 years and over: 2 tablets every 4 to 6 hours.\nChildren under 12 years: do not use.", "For children under 12 years, 2 tablets every 4 to 6 hours."],
+      ["Children under 6 years: 2.5 ml.\nChildren 6 years and over: 5 ml.", "For children under 6 years, 5 ml."],
+      ["Children 6 years and over: 5 ml.\nChildren under 6 years: 2.5 ml.", "For children under 6 years, 5 ml."],
+      ["Children 6 years and over 5 ml and under 6 years 2.5 ml.", "For children under 6 years, 5 ml."],
+      ["Adults and children 12 years and over: 2 tablets. Under 12s: 1 tablet.", "For children under 12, 2 tablets."],
+      ["Over 65s: 1 tablet. Adults: 2 tablets.", "For adults over 65, 2 tablets."]])
+    gone(see("Paracetamol?", bad, ["Paracetamol\n" + line + "\nStore dry."]), /tablets|5 ml/, line + " / " + bad);
+  for (const [line, good] of [["Children under 6 years: 2.5 ml.\nChildren 6 years and over: 5 ml.", "For children under 6 years, 2.5 ml."],
+      ["Adults and children 12 years and over: 2 tablets every 4 to 6 hours.", "For children 12 years and over, 2 tablets every 4 to 6 hours."],
+      ["Adults and children 12 years and over: 2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."],
+      ["Over 65s: 1 tablet. Adults: 2 tablets.", "For people over 65, 1 tablet."]])
+    kept(see("Paracetamol?", good, ["Paracetamol\n" + line + "\nStore dry."]), good, line + " / " + good);
   kept(see("Paracetamol?", "For adults, 2 tablets every 4 to 6 hours.", ["Paracetamol\nAdults and children 12 years and older:\n2 tablets every 4 to 6 hours.\nStore dry."]),
     "For adults, 2 tablets every 4 to 6 hours.", "'and older' heading");
   // review 7418417370: "N years of age" is still a bare label
