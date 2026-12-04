@@ -203,8 +203,9 @@ function rowsOf(src){
   // to its own band. The line is split at "; " / ", " / ". " (not "1,000") into pieces, and the pieces are grouped. Once
   // the current band has a person and a figure, a new band starts at a piece with both, or at a person-only piece that
   // a figure-only piece follows (a label: "12 years and over, 500 mg"). A figure-only piece ("maximum 8 tablets in 24
-  // hours") stays with the band before it, and so does a person-only piece at the end of the line or before another
-  // person ("..., adults and children over 12").
+  // hours") stays with the band before it. A person-only piece joins the band before it only when that band has no
+  // person yet ("1 to 2 tablets ..., adults and children over 12"); after a band with its own person it is a separate
+  // group with no figure ("Adults: 2 tablets. Not for children under 6 years"), which backs no dose.
   const parts = [];
   const hasPerson = x => new RegExp(PERSON.source, "i").test(x), hasFig = x => doseLikeSpans(x).length > 0;
   for (const [a, b] of spans){
@@ -218,7 +219,11 @@ function rowsOf(src){
       // a person-only piece followed by a figure-only piece is the LABEL of the next band ("12 years and over, 500 mg");
       // it trails the band before it only at the end of the line or before a piece with its own person
       const next = kind.slice(i + 1).find(k => k.f || k.p), leads = pp && !pf && next && next.f && !next.p;
-      if ((pf && pp || leads) && fig && per && p0 > start){ parts.push([a + start, a + p0, a]); start = p0; fig = per = false; }
+      // a person-only piece after a band that already has its own person is a separate group ("Not for children under
+      // 6 years", "babies under 6 months, do not use"): its own band with no figure, so it backs no dose. It joins only
+      // a band with no person yet, or a list of people ("adults and children over 12").
+      const prev = kind[i - 1], own = pp && !pf && per && !(prev && prev.p && !prev.f);
+      if ((pf && pp || leads || own) && (fig || own) && per && p0 > start){ parts.push([a + start, a + p0, a]); start = p0; fig = per = false; }
       fig ||= pf; per ||= pp;
     });
     parts.push([a + start, b, a]);

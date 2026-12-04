@@ -1107,6 +1107,18 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
     for (const a of own) kept(see("Paracetamol?", a, [src]), a, `${src} / ${a}`);
     for (const a of other) gone(see("Paracetamol?", a, [src]), /\d+ (mg|ml|tablets?)/, `${src} / ${a}`);
   }
+  // review 7418036325: a "not for this group" note on the same line is its own group, so it backs no dose
+  for (const [src, bad, good] of [
+      ["Adults: 2 tablets every 4 to 6 hours. Not for children under 6 years.", "For children under 6 years, 2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."],
+      ["Adults: 2 tablets every 4 to 6 hours; do not give to children under 12 years.", "For children under 12 years, 2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."],
+      ["Adults, 2 tablets; children 6-12 years, 1 tablet; babies under 6 months, do not use.", "For babies under 6 months, 1 tablet.", "For children 6-12 years, 1 tablet."],
+      ["Children 6-12 years: 1 tablet. Not recommended for babies under 6 months.", "For babies under 6 months, 1 tablet.", "For children 6-12 years, 1 tablet."]]){
+    const src2 = ["Paracetamol\n" + src + "\nStore dry."];
+    gone(see("Paracetamol?", bad, src2), /\d+ tablets?/, `${src} / ${bad}`);
+    kept(see("Paracetamol?", good, src2), good, `${src} / ${good}`);
+  }
+  kept(see("Ibuprofen?", "For children over 12, 1 to 2 tablets every 6 to 8 hours.", ["Ibuprofen\nIbuprofen 200 mg: 1 to 2 tablets every 6 to 8 hours, adults and children over 12.\nStore dry."]),
+    "For children over 12, 1 to 2 tablets every 6 to 8 hours.", "a list of people trailing its figures");
   // review 7417898933 (optional): two bands joined by a bare "and"; "ages 6-12" is an age
   for (const [src, own, other] of [
       ["Paracetamol: 250 mg for children and 500 mg for adults.", ["For children, 250 mg.", "For adults, 500 mg."], ["For adults, 250 mg.", "For children, 500 mg."]],
