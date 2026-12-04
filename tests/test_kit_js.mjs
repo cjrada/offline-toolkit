@@ -1107,6 +1107,13 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
     for (const a of own) kept(see("Paracetamol?", a, [src]), a, `${src} / ${a}`);
     for (const a of other) gone(see("Paracetamol?", a, [src]), /\d+ (mg|ml|tablets?)/, `${src} / ${a}`);
   }
+  // review 7417898933 (optional): two bands joined by a bare "and"; "ages 6-12" is an age
+  for (const [src, own, other] of [
+      ["Paracetamol: 250 mg for children and 500 mg for adults.", ["For children, 250 mg.", "For adults, 500 mg."], ["For adults, 250 mg.", "For children, 500 mg."]],
+      ["Paracetamol: 250 mg for ages 6-12 and 500 mg for adults.", ["For ages 6-12, 250 mg.", "For adults, 500 mg."], ["For adults, 250 mg.", "For ages 6-12, 500 mg."]]]){
+    for (const a of own) kept(see("Paracetamol?", a, [src]), a, `${src} / ${a}`);
+    for (const a of other) gone(see("Paracetamol?", a, [src]), /\d+ mg/, `${src} / ${a}`);
+  }
   // review 7417732718: figure-first bands, both orders and both separators: each band keeps only its own figure
   for (const sep of ["; ", ", "]){
     for (const [src, own, other] of [

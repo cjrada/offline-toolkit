@@ -208,7 +208,7 @@ function rowsOf(src){
   const parts = [];
   const hasPerson = x => new RegExp(PERSON.source, "i").test(x), hasFig = x => doseLikeSpans(x).length > 0;
   for (const [a, b] of spans){
-    const t = src.slice(a, b), seps = /;\s*|(?<!\d),\s*|,(?!\d)\s*|\.\s+(?=\S)/g, pieces = []; let s0 = 0, m;
+    const t = src.slice(a, b), seps = /;\s*|(?<!\d),\s*|,(?!\d)\s*|\.\s+(?=\S)|\s+and\s+/g, pieces = []; let s0 = 0, m;
     while ((m = seps.exec(t))){ pieces.push([s0, m.index + m[0].length]); s0 = m.index + m[0].length; }
     pieces.push([s0, t.length]);
     let start = 0, fig = false, per = false;
@@ -235,13 +235,14 @@ function rowsOf(src){
 // People and ages a figure is for. An age is any "N years / months / weeks", also a band ("6 to 12 years", "under 6
 // months", "2-year-olds"): a figure for 6-12 years never stands for a baby. (Only where it is decided whether a
 // sentence is about a medicine at all are "every / for / after N months" left out: "rotate water every 6 months".)
-const PERSON = /\b(?:adults?|child(?:ren)?|kids?|infants?|bab(?:y|ies)|toddlers?|teen(?:ager)?s?|elderly|pregnant|newborns?)\b|\b\d+(?:\.\d+)?\s*kg\b|\b\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*-?\s*(?:years?|yrs?|months?|weeks?)(?:[\s-]*olds?)?(?![\w-])|\baged\s+\d+/gi;
+const PERSON = /\b(?:adults?|child(?:ren)?|kids?|infants?|bab(?:y|ies)|toddlers?|teen(?:ager)?s?|elderly|pregnant|newborns?)\b|\b\d+(?:\.\d+)?\s*kg\b|\b\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*-?\s*(?:years?|yrs?|months?|weeks?)(?:[\s-]*olds?)?(?![\w-])|\baged?s?\s+\d+(?:\s*(?:-|–|to)\s*\d+)?/gi;
 const INTAKE = /\b(?:take|takes|taking|swallow\w*|chew\w*|give|gives|giving|administer\w*)\b/i;
 // The volume of water and the strength a sentence gives a figure ("per quart", "5%", "4-6%").
 const VOLUME = /\b(?:quarts?|lit(?:re|er)s?|gallons?|canteens?|pints?)\b/gi, PERCENT = /\b\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?\s*(?:%|per ?cent)/gi;
 const volumes = t => new Set([...String(t).matchAll(VOLUME)].map(m => m[0].toLowerCase().replace(/s$/, "").replace("liter", "litre")));
 const percents = t => new Set([...String(t).matchAll(PERCENT)].map(m => m[0].toLowerCase().replace(/\s+/g, "").replace(/per ?cent/, "%")));
 const personKey = w => { w = w.toLowerCase().replace(/[–]/g, "-").replace(/\s+/g, " ").trim();
+  const ages = w.match(/^aged?s?\s+(\d+)(?:\s*(?:-|to)\s*(\d+))?/); if (ages) return `${ages[1]}${ages[2] ? "-" + ages[2] : ""} year`;
   const age = w.match(/^(\d+(?:\.\d+)?)(?:\s*(?:-|to)\s*(\d+(?:\.\d+)?))?\s*-?\s*(year|yr|month|week)/);
   if (age) return `${age[1]}${age[2] ? "-" + age[2] : ""} ${age[3] === "yr" ? "year" : age[3]}`;
   return w.replace(/^child$/, "children").replace(/^(adult|kid|infant|toddler|teen|teenager|newborn)$/, "$1s").replace(/^baby$/, "babies"); };
