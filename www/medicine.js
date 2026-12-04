@@ -270,7 +270,7 @@ const persons = t => new Set([...String(t).matchAll(PERSON)].filter(m => !negate
 // Only the text AFTER the last person counts: "Paracetamol tablets: 6-12 years," is a bare label.
 const bareLabel = t => { t = String(t); const ms = [...t.matchAll(PERSON)], last = ms.at(-1);
   const after = last ? t.slice(last.index + last[0].length) : t;
-  return !after.replace(/\b(?:and|or|over|under|above|below|from|to|aged?|ages|years?|yrs?|months?|weeks?|old|plus|only|all)\b|\d+(?:\.\d+)?|[^a-z]/gi, " ").trim(); };
+  return !after.replace(/\b(?:and|or|over|under|above|below|from|to|aged?|ages|of|years?|yrs?|months?|weeks?|old|older|younger|plus|only|all)\b|\d+(?:\.\d+)?|[^a-z]/gi, " ").trim(); };
 // People a sentence is about, for deciding whether it can be a dose: "every / for / after N months" is a time, not an age.
 const aboutPeople = t => [...String(t).matchAll(PERSON)].some(m => !(/^\d/.test(m[0]) && /\b(?:every|for|after|within|each|in|over|than)\s*$/i.test(String(t).slice(Math.max(0, m.index - 12), m.index))));
 // Is this clause's figures-set, said in this sentence about this drug context, one row of the shown sources?

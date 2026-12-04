@@ -1139,6 +1139,15 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
   }
   kept(see("Paracetamol?", "For children under 12, 1 tablet every 6 hours.", ["Paracetamol\nChildren (under 12):\n1 tablet every 6 hours.\nStore dry."]),
     "For children under 12, 1 tablet every 6 hours.", "a bare label line is still a heading");
+  // review 7418417370: "N years of age" is still a bare label
+  for (const [src, a2] of [["Adults and children over 12 years of age:\n2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."],
+      ["Children 6-12 years of age:\n1 tablet every 6 hours.", "For children 6-12 years, 1 tablet every 6 hours."],
+      ["Adults and children over 12 years of age, 2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."]])
+    kept(see("Paracetamol?", a2, ["Paracetamol\n" + src + "\nStore dry."]), a2, src);
+  gone(see("Paracetamol?", "For children under 6 years, 2 tablets every 4 to 6 hours.", ["Paracetamol\nChildren under 6 years of age: ask a doctor.\nAdults: 2 tablets every 4 to 6 hours.\nStore dry."]),
+    /2 tablets/, "'of age' with its own instruction is still closed");
+  gone(see("Paracetamol?", "For children under 6 years, 2 tablets every 4 to 6 hours.", ["Paracetamol\nNot for children under 6 years of age.\nAdults: 2 tablets every 4 to 6 hours.\nStore dry."]),
+    /2 tablets/, "'of age' with a negation is still excluded");
   // lists of people (no negation) still lead their band
   for (const src of ["Adults, children over 12: 2 tablets every 4 to 6 hours.", "Adults and children over 12: 2 tablets every 4 to 6 hours."])
     for (const a2 of ["For adults, 2 tablets every 4 to 6 hours.", "For children over 12, 2 tablets every 4 to 6 hours."])
