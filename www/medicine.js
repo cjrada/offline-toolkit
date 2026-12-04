@@ -200,9 +200,11 @@ function rowsOf(src){
   const spans = multi ? (() => { const o = []; let s = 0; for (const l of src.split("\n")){ o.push([s, s + l.length]); s += l.length + 1; } return o; })() : sentenceSpans(src);
   // One line may hold several age bands, label first ("6-12 years: 250 mg. 12 years and over: 500 mg", "1-5 years: 5 ml;
   // 6-12 years: 10 ml") or figure first ("5 ml for babies 6-12 months; 10 ml for children 6-12 years"): a figure belongs
-  // to its own band. The line is split at "; " / ", " / ". " (not "1,000") into pieces, and the pieces are grouped: one
-  // with a figure but no person ("maximum 8 tablets in 24 hours") or a person but no figure ("adults and children over
-  // 12") stays with the band before it; one with both starts a new band when the current band already has both.
+  // to its own band. The line is split at "; " / ", " / ". " (not "1,000") into pieces, and the pieces are grouped. Once
+  // the current band has a person and a figure, a new band starts at a piece with both, or at a person-only piece that
+  // a figure-only piece follows (a label: "12 years and over, 500 mg"). A figure-only piece ("maximum 8 tablets in 24
+  // hours") stays with the band before it, and so does a person-only piece at the end of the line or before another
+  // person ("..., adults and children over 12").
   const parts = [];
   const hasPerson = x => new RegExp(PERSON.source, "i").test(x), hasFig = x => doseLikeSpans(x).length > 0;
   for (const [a, b] of spans){
@@ -210,11 +212,15 @@ function rowsOf(src){
     while ((m = seps.exec(t))){ pieces.push([s0, m.index + m[0].length]); s0 = m.index + m[0].length; }
     pieces.push([s0, t.length]);
     let start = 0, fig = false, per = false;
-    for (const [p0, p1] of pieces){
-      const piece = t.slice(p0, p1), pf = hasFig(piece), pp = hasPerson(piece);
-      if (pf && pp && fig && per && p0 > start){ parts.push([a + start, a + p0, a]); start = p0; fig = per = false; }
+    const kind = pieces.map(([p0, p1]) => ({f: hasFig(t.slice(p0, p1)), p: hasPerson(t.slice(p0, p1))}));
+    pieces.forEach(([p0], i) => {
+      const {f: pf, p: pp} = kind[i];
+      // a person-only piece followed by a figure-only piece is the LABEL of the next band ("12 years and over, 500 mg");
+      // it trails the band before it only at the end of the line or before a piece with its own person
+      const next = kind.slice(i + 1).find(k => k.f || k.p), leads = pp && !pf && next && next.f && !next.p;
+      if ((pf && pp || leads) && fig && per && p0 > start){ parts.push([a + start, a + p0, a]); start = p0; fig = per = false; }
       fig ||= pf; per ||= pp;
-    }
+    });
     parts.push([a + start, b, a]);
   }
   for (const [a, b, line] of parts){ const t = src.slice(a, b); if (!t.trim()) continue;

@@ -1098,6 +1098,15 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
   kept(see("Paracetamol syrup?", L4, ["Paracetamol syrup\n" + L4 + "\nChildren 6-12 years: 10 ml; maximum 4 doses in 24 hours."]), L4, "one band per line");
   kept(see("Ibuprofen?", "For adults, 1 to 2 tablets every 6 to 8 hours.", ["Ibuprofen\nIbuprofen 200 mg: 1 to 2 tablets every 6 to 8 hours, adults and children over 12.\nStore dry."]),
     "For adults, 1 to 2 tablets every 6 to 8 hours.", "a person trailing its figures");
+  // review 7417886316: a band label followed by a comma leads the next band's figure; each band keeps only its own figure
+  for (const [src, own, other] of [
+      ["Paracetamol tablets: 6-12 years, 250 mg; 12 years and over, 500 mg.", ["For 6-12 years, 250 mg.", "For 12 years and over, 500 mg."], ["For 6-12 years, 500 mg.", "For 12 years and over, 250 mg."]],
+      ["Paracetamol syrup: children 1-5 years, 5 ml; children 6-12 years, 10 ml.", ["For children 1-5 years, 5 ml.", "For children 6-12 years, 10 ml."], ["For children 1-5 years, 10 ml.", "For children 6-12 years, 5 ml."]],
+      ["Paracetamol 500 mg tablets, adults, 2 tablets every 4 to 6 hours, children 6-12 years, 1 tablet.", ["For adults, 2 tablets every 4 to 6 hours.", "For children 6-12 years, 1 tablet."], ["For children 6-12 years, 2 tablets every 4 to 6 hours."]],
+      ["Paracetamol\nChildren 6-12 years: 1 tablet, adults and children over 12, 2 tablets.\nStore dry.", ["For children 6-12 years, 1 tablet."], ["For children 6-12 years, 2 tablets."]]]){
+    for (const a of own) kept(see("Paracetamol?", a, [src]), a, `${src} / ${a}`);
+    for (const a of other) gone(see("Paracetamol?", a, [src]), /\d+ (mg|ml|tablets?)/, `${src} / ${a}`);
+  }
   // review 7417732718: figure-first bands, both orders and both separators: each band keeps only its own figure
   for (const sep of ["; ", ", "]){
     for (const [src, own, other] of [
