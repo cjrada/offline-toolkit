@@ -219,21 +219,26 @@ older US manual differs. The passages used are linked under the answer. Other qu
 `www/docs/exact.js` `medicineRoute`; code, not only a prompt rule).
 * **Safety is the output guard**, on both pages and every AI answer as it streams, whatever the question. A figure
   that can be a medicine dose is removed (*[dose removed]*) unless one row of the sources shown to the reader holds it.
+  The same gate (below) decides which figures are the guard's, whether sources are shown or not.
   - **Which figures:** mg / mcg / IU / mg/kg figures always count. So do ml, tablets, capsules, drops, puffs, sachets,
     units, spoons, frequencies in digits or words, multipliers ("2 x 500 mg"), a count of a drug ("eight paracetamol"),
     "a gram", daily maxima and fractions of a tablet, wherever the text can be about a dose: the conversation or the
-    answer names a medicine (inhalers and puffers too), or the sentence is about taking or giving, names a person,
-    holds an mg figure, or uses a medicine's own unit (tablets, capsules, puffs...) outside water treatment. Bare
-    repeats ("four times", "twice") and "two at a time" count only in a sentence that names a medicine, holds an mg
-    figure or a medicine's unit, so CPR rates ("100 to 120 times a minute", "repeat 5 times") and "strain the water
-    twice" stay.
+    answer names a medicine (inhalers, puffers, creams and ointments too), or the sentence is about taking or giving,
+    names a person (not a period of time: "every 6 months"), holds an mg figure, or uses a medicine's own unit
+    (tablets, capsules, puffs...) outside water treatment. Bare repeats ("four times", "twice") and "two at a time"
+    count only when the sentence or the one just before it names a medicine, or the sentence holds an mg figure or a
+    medicine's unit, never because a medicine came up elsewhere in the conversation. A rate per minute or second is
+    never a dose, and neither is a phone number ("Call 000 at once", "13 11 26"). So CPR rates ("100 to 120 times a
+    minute", "repeat 5 times"), also after a medicine question, and "strain the water twice" stay.
   - **What "holds it" means:** the same value however written ("four times daily" = "4 times a day", "1,000 mg" =
-    "1000 mg"), every figure of the clause in that one row, the person it names (adults, children, 15 kg; an age needs
-    "old" or "aged") in that row or its heading, the volume of water and strength in that passage, a dosing row (not a
-    water-treatment row) for "take / give", and the same drug.
-  - **What the reader is told:** a removal from a text about a medicine adds the packet / pharmacist / Healthdirect
-    1800 022 222 / 000 pointer (in Chat also to Ask the Manuals). Any other removal adds only a short "check the
-    kit's manuals" note.
+    "1000 mg"), every figure of the clause in that one row, the person it names (adults, children, 15 kg, any age or
+    age band: "under 6 months", "6 to 12 years" = "6-12-year-olds") in that row or its heading, the volume of water and
+    strength in that passage, a dosing row (not a water-treatment row) for "take / give", and the same drug. A line
+    that gives figures for several people or age bands ("1-5 years: 5 ml; 6-12 years: 10 ml") counts as one row per
+    band, so a figure never backs another band on the same line.
+  - **What the reader is told:** a removal from a text about a medicine, or an answer that names one (or talks about a
+    dose for a medicine question), adds the packet / pharmacist / Healthdirect 1800 022 222 / 000 pointer (in Chat also
+    to Ask the Manuals). Any other removal adds only the short CHECK_SOURCE note ("check the kit's manuals for it").
   - **Other amounts** (a recipe, bleach drops, an ORS recipe, "check circulation every 2 hours", "rotate for 3 days")
     are not medicine doses and never get the medicine pointer. In Chat they stay. On Ask the Manuals the amount guard
     (`exact.js`, and `dose.js` for water doses) checks them against the sources, as before.
