@@ -227,6 +227,27 @@ class Page(unittest.TestCase):
         self.assertEqual([qr_read(svg_grid(x)) for x in svgs], [BTC, ETH])
         self.assert_no_third_party(page)
 
+    def test_disclaimer(self):
+        """The downloads page carries the kit's "Not medical advice" banner, above the downloads, and links the
+        full DISCLAIMER.md, which exists and ships in every kit (KIT_CODE)."""
+        page = bs.render({"tiers": {"small": [entry("small", "v3")]}}, BASE, built_at="x")
+        self.assertEqual(page.count('id="disclaimer"'), 1)
+        self.assertLess(page.index('id="disclaimer"'), page.index('id="small"'))
+        sec = page.split('id="disclaimer">')[1].split("</p>")[0]
+        for s in ("Not medical advice.", "000", "no warranty", f'href="{bs.REPO_URL}/blob/main/DISCLAIMER.md"'):
+            self.assertIn(s, sec)
+        root = os.path.dirname(bs.HERE)
+        self.assertTrue(os.path.exists(os.path.join(root, "DISCLAIMER.md")))
+        with open(os.path.join(root, "tools", "build_kit.py"), encoding="utf-8") as fh:
+            self.assertIn('"DISCLAIMER.md"', re.search(r"^KIT_CODE = (\[.*\])$", fh.read(), re.M).group(1))
+        # the kit's home and chat pages: the same one-line disclaimer, now with no warranty / own risk
+        for page_path in ("www/index.html", "www/chat/index.html"):
+            with open(os.path.join(root, page_path), encoding="utf-8") as fh:
+                line = re.search(r'<p class="disclaimer">(.*?)</p>', fh.read()).group(1)
+            for s in ("<b>Not medical advice</b>", "<b>000</b>", "no warranty", "own risk",
+                      "professional medical, electrical or emergency help", "DISCLAIMER.md"):
+                self.assertIn(s, line, page_path)
+
     def test_expect_section(self):
         """What to expect: below the downloads and above Support hosting, the shared AI notice, the six
         screenshots (lazy, sized, described), honest speed notes and the hardware figures from the README."""

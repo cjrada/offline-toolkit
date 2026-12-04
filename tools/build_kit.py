@@ -37,7 +37,7 @@ MANIFEST = os.path.join(ROOT, "tools", "kit-manifest.json")
 TIERS = ["small", "medium", "large"]
 UA = "offline-toolkit-build/1"
 # Repo files copied into every kit (paths relative to ROOT). Generated/large content comes from the manifest.
-KIT_CODE = ["start.sh", "start.bat", "stop.sh", "stop.bat", "README.md", "LICENSE", "tools", "www"]
+KIT_CODE = ["start.sh", "start.bat", "stop.sh", "stop.bat", "README.md", "LICENSE", "DISCLAIMER.md", "tools", "www"]
 SKIP_CODE = {"__pycache__", ".DS_Store"}
 ARIA2_MIN = 64 * 1000 * 1000   # use aria2c for files at least this big (or of unknown size)
 MAX_MIRRORS = 8

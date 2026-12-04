@@ -6,6 +6,16 @@ No install, no internet, no accounts. Everything runs on `localhost` in your web
 
 > **Not medical advice.** Check current guidance (ANZCOR, St John, Red Cross, Healthdirect). In an emergency call **000**.
 
+## Disclaimer
+
+This kit is provided **"as is", with no warranty of any kind**. It may be wrong, out of date or incomplete,
+and the AI can be confidently wrong. Anyone who uses, copies or distributes it does so **at their own risk**
+and is **solely responsible for any decisions or actions taken based on it**. The author (Christopher Rada)
+and contributors accept **no liability** for any injury, loss or damage arising from its use. It does not
+replace professional medical, electrical or emergency help: **in an emergency call 000**. See the MIT
+[LICENSE](LICENSE) for the full warranty and liability terms, and [DISCLAIMER.md](DISCLAIMER.md) (also in
+every kit) for the longer version.
+
 ## Get a kit onto a drive
 
 **Download a prebuilt kit from <https://cjrada.github.io/offline-toolkit/>.** The page lists the latest
@@ -339,6 +349,7 @@ and an NVIDIA/AMD GPU (if present) is used automatically. Bigger models also dra
 (Model names/sizes as of Nov 2026; newer equivalents are fine - any llama.cpp GGUF works.)
 
 ## Caveats - read this
+The full disclaimer (not professional advice, AI mistakes, dated content, no warranty) is in [DISCLAIMER.md](DISCLAIMER.md).
 * **AI can be confidently wrong.** Always open the cited page. The small model sometimes garbles details
   (e.g. it shortened "add 1 minute per 300 m altitude" to "per elevation").
 * **Never** use the AI (or any photo app) to decide a wild plant or mushroom is safe to eat. Death caps grow in Australia.

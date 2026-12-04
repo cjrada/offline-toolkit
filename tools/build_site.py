@@ -9,7 +9,7 @@ publishes of different tiers at once could leave it a step behind; the tier file
 
 Writes <out>/index.html, <out>/.nojekyll and <out>/screenshots/*.webp (the "What to expect" gallery, copied from
 site/screenshots/; the site only, never the kit: tools/build_kit.py packs only start/stop scripts, README, LICENSE,
-tools/ and www/). The page is plain HTML; the only script is a small inline helper for the Support hosting
+DISCLAIMER.md, tools/ and www/). The page is plain HTML; the only script is a small inline helper for the Support hosting
 section's copy buttons (the addresses stay selectable text without it). That section reads its donation
 addresses from tools/donate.json and draws their QR codes here, as inline SVG, with the stdlib-only encoder
 below: the deployed page fetches nothing from any other host. The "AI can make mistakes" notice comes from
@@ -455,6 +455,9 @@ figcaption {{ color: var(--muted); font-size: .9rem; margin-top: .3rem; }}
 <h1>Offline Toolkit downloads</h1>
 <p>Prebuilt kits for a USB drive: offline AI chat, a library, maps and manuals. Source, build instructions and
 how to run a kit: <a href="{REPO_URL}">{REPO_URL}</a>.</p>
+<p class="warn" role="note" id="disclaimer"><strong>Not medical advice.</strong> Check current guidance (ANZCOR, St John,
+Red Cross, Healthdirect). In an emergency call <strong>000</strong>. The kits are free and come with no warranty:
+read the <a href="{REPO_URL}/blob/main/DISCLAIMER.md">full disclaimer</a> (also in every kit as <code>DISCLAIMER.md</code>).</p>
 <p><strong>These files are large</strong>: small ~7 GB, medium ~41 GB, large ~173 GB. Use a fast, unmetered
 connection and a download manager that can resume. Format the drive exFAT (FAT32 cannot hold files over 4 GB).</p>
 <p class="note">Check a download against its <code>.sha256</code> file: <code>sha256sum -c offline-toolkit-&lt;tier&gt;-&lt;version&gt;.zip.sha256</code>
