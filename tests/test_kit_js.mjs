@@ -1152,6 +1152,13 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
     gone(see("Paracetamol?", "For babies under 3 months, 1 tablet.", src2), /1 tablet/, h);
     kept(see("Paracetamol?", "For children 6-12 years, 1 tablet.", src2), "For children 6-12 years, 1 tablet.", h);
   }
+  // review 7418734832: once a band holds its dose, " and over / and under ..." starts the next band
+  for (const [line, bad, good] of [["Children 6-12 years: 1 tablet and over 12 years: 2 tablets.", "For children 6-12 years, 2 tablets.", "For children 6-12 years, 1 tablet."],
+      ["Adults 2 tablets and under 12s 1 tablet.", "For adults, 1 tablet.", "For adults, 2 tablets."]]){
+    const src2 = ["Paracetamol\n" + line + "\nStore dry."];
+    gone(see("Paracetamol?", bad, src2), /tablet/, line + " / " + bad);
+    kept(see("Paracetamol?", good, src2), good, line + " / " + good);
+  }
   kept(see("Paracetamol?", "For adults, 2 tablets every 4 to 6 hours.", ["Paracetamol\nAdults and children 12 years and older:\n2 tablets every 4 to 6 hours.\nStore dry."]),
     "For adults, 2 tablets every 4 to 6 hours.", "'and older' heading");
   // review 7418417370: "N years of age" is still a bare label
