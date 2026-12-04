@@ -5,7 +5,16 @@ external SSD, plug it into an ordinary **Windows 10/11 or Linux** laptop (64-bit
 No install, no internet, no accounts. Everything runs on `localhost` in your web browser.
 
 > **Not medical advice.** Check current guidance (ANZCOR, St John, Red Cross, Healthdirect). In an emergency call **000**.
-> AI can make mistakes, and the kit comes with no warranty: read the full [DISCLAIMER](DISCLAIMER.md) (also in every kit).
+
+## Disclaimer
+
+This kit is provided **"as is", with no warranty of any kind**. It may be wrong, out of date or incomplete,
+and the AI can be confidently wrong. Anyone who uses, copies or distributes it does so **at their own risk**
+and is **solely responsible for any decisions or actions taken based on it**. The author (Christopher Rada)
+and contributors accept **no liability** for any injury, loss or damage arising from its use. It does not
+replace professional medical, electrical or emergency help: **in an emergency call 000**. See the MIT
+[LICENSE](LICENSE) for the full warranty and liability terms, and [DISCLAIMER.md](DISCLAIMER.md) (also in
+every kit) for the longer version.
 
 ## Get a kit onto a drive
 
