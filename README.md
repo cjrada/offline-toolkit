@@ -5,6 +5,7 @@ external SSD, plug it into an ordinary **Windows 10/11 or Linux** laptop (64-bit
 No install, no internet, no accounts. Everything runs on `localhost` in your web browser.
 
 > **Not medical advice.** Check current guidance (ANZCOR, St John, Red Cross, Healthdirect). In an emergency call **000**.
+> AI can make mistakes, and the kit comes with no warranty: read the full [DISCLAIMER](DISCLAIMER.md) (also in every kit).
 
 ## Get a kit onto a drive
 
@@ -339,6 +340,7 @@ and an NVIDIA/AMD GPU (if present) is used automatically. Bigger models also dra
 (Model names/sizes as of Nov 2026; newer equivalents are fine - any llama.cpp GGUF works.)
 
 ## Caveats - read this
+The full disclaimer (not professional advice, AI mistakes, dated content, no warranty) is in [DISCLAIMER.md](DISCLAIMER.md).
 * **AI can be confidently wrong.** Always open the cited page. The small model sometimes garbles details
   (e.g. it shortened "add 1 minute per 300 m altitude" to "per elevation").
 * **Never** use the AI (or any photo app) to decide a wild plant or mushroom is safe to eat. Death caps grow in Australia.
