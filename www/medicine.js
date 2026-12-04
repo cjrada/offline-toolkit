@@ -198,23 +198,24 @@ export function doseKey(fig){
 function rowsOf(src){
   src = String(src); const multi = (src.match(/\n/g) || []).length >= 2, rows = [];
   const spans = multi ? (() => { const o = []; let s = 0; for (const l of src.split("\n")){ o.push([s, s + l.length]); s += l.length + 1; } return o; })() : sentenceSpans(src);
-  // One line may hold several age bands ("6-12 years: 250 mg. 12 years and over: 500 mg", "1-5 years: 5 ml; 6-12
-  // years: 10 ml"): a figure belongs to its own band. A line is cut only where a NEW band starts after a figure: a
-  // person or age that labels what follows (a ":" or a figure right after it). The rest of a band stays with it
-  // ("Adults: 2 tablets every 4 to 6 hours; maximum 8 tablets in 24 hours" is one row), and a person that trails its
-  // figures ("1 to 2 tablets every 6 to 8 hours, adults and children over 12") belongs to them.
+  // One line may hold several age bands, label first ("6-12 years: 250 mg. 12 years and over: 500 mg", "1-5 years: 5 ml;
+  // 6-12 years: 10 ml") or figure first ("5 ml for babies 6-12 months; 10 ml for children 6-12 years"): a figure belongs
+  // to its own band. The line is split at "; " / ", " / ". " (not "1,000") into pieces, and the pieces are grouped: one
+  // with a figure but no person ("maximum 8 tablets in 24 hours") or a person but no figure ("adults and children over
+  // 12") stays with the band before it; one with both starts a new band when the current band already has both.
   const parts = [];
+  const hasPerson = x => new RegExp(PERSON.source, "i").test(x), hasFig = x => doseLikeSpans(x).length > 0;
   for (const [a, b] of spans){
-    const t = src.slice(a, b), cuts = [0];
-    for (const p of t.matchAll(PERSON)){
-      const after = t.slice(p.index + p[0].length);
-      const labels = /^[^.;:\n]{0,20}:/.test(after) || (doseLikeSpans(after.slice(0, 25)).some(([x]) => x <= 3));
-      // only a SECOND band: the part before it already has its own person or age and a figure (a leading strength,
-      // "Paracetamol 500 mg tablets: Adults: ...", is the line's label, not a band)
-      const before = t.slice(cuts.at(-1), p.index);
-      if (labels && doseLikeSpans(before).length && new RegExp(PERSON.source, "i").test(before)) cuts.push(p.index);
+    const t = src.slice(a, b), seps = /;\s*|(?<!\d),\s*|,(?!\d)\s*|\.\s+(?=\S)/g, pieces = []; let s0 = 0, m;
+    while ((m = seps.exec(t))){ pieces.push([s0, m.index + m[0].length]); s0 = m.index + m[0].length; }
+    pieces.push([s0, t.length]);
+    let start = 0, fig = false, per = false;
+    for (const [p0, p1] of pieces){
+      const piece = t.slice(p0, p1), pf = hasFig(piece), pp = hasPerson(piece);
+      if (pf && pp && fig && per && p0 > start){ parts.push([a + start, a + p0, a]); start = p0; fig = per = false; }
+      fig ||= pf; per ||= pp;
     }
-    cuts.forEach((c, i) => parts.push([a + c, i + 1 < cuts.length ? a + cuts[i + 1] : b, a]));
+    parts.push([a + start, b, a]);
   }
   for (const [a, b, line] of parts){ const t = src.slice(a, b); if (!t.trim()) continue;
     // the passage (up to a blank line) holds a table's notes ("All figures are based on one quart of water")

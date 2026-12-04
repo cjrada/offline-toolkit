@@ -1098,6 +1098,15 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
   kept(see("Paracetamol syrup?", L4, ["Paracetamol syrup\n" + L4 + "\nChildren 6-12 years: 10 ml; maximum 4 doses in 24 hours."]), L4, "one band per line");
   kept(see("Ibuprofen?", "For adults, 1 to 2 tablets every 6 to 8 hours.", ["Ibuprofen\nIbuprofen 200 mg: 1 to 2 tablets every 6 to 8 hours, adults and children over 12.\nStore dry."]),
     "For adults, 1 to 2 tablets every 6 to 8 hours.", "a person trailing its figures");
+  // review 7417732718: figure-first bands, both orders and both separators: each band keeps only its own figure
+  for (const sep of ["; ", ", "]){
+    for (const [src, own, other] of [
+        ["Paracetamol syrup: 5 ml for babies 6-12 months" + sep + "10 ml for children 6-12 years.", ["For babies 6-12 months, 5 ml.", "For children 6-12 years, 10 ml."], ["For babies 6-12 months, 10 ml.", "For children 6-12 years, 5 ml."]],
+        ["Paracetamol syrup: 10 ml for children 6-12 years" + sep + "5 ml for babies 6-12 months.", ["For children 6-12 years, 10 ml.", "For babies 6-12 months, 5 ml."], ["For children 6-12 years, 5 ml.", "For babies 6-12 months, 10 ml."]]]){
+      for (const a of own) kept(see("Paracetamol syrup?", a, [src]), a, `${src} / ${a}`);
+      for (const a of other) gone(see("Paracetamol syrup?", a, [src]), /\b(5|10) ml/, `${src} / ${a}`);
+    }
+  }
 });
 await test("chat: first aid questions are detected conservatively", () => {
   for (const q of ["My friend was just bitten by a snake on the leg. What do I do?", "I got stung by a bluebottle at Bondi.", "I just burnt my hand on the camp stove.",
