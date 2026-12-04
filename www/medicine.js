@@ -33,6 +33,8 @@ export const sourceDoseNote = ns => `The dose information above is quoted word f
   "label and the person's age and weight, and follow the source and the label exactly. If you can, get medical advice: a " +
   "pharmacist, Healthdirect (1800 022 222), or 000 in an emergency.";
 export const DOSE_REMOVED = "[dose removed]";
+// After an amount removed from a text that is not about a medicine (no medicine pointer then).
+export const CHECK_SOURCE = "An amount was removed because no source shown here gives it as written: check the kit's manuals for it.";
 /** @deprecated kept for old callers: the Chat refusal. */
 export const REFUSAL = CHAT_REFUSAL;
 
@@ -194,7 +196,7 @@ function rowsOf(src){
     rows.push({t, keys, own: head + t, ctx: src.slice(Math.max(0, a - 300), b), passage: src.slice(p0 < 0 ? 0 : p0, p1 < 0 ? src.length : p1)}); }
   return rows;
 }
-const PERSON = /\b(?:adults?|child(?:ren)?|kids?|infants?|bab(?:y|ies)|toddlers?|teen(?:ager)?s?|elderly|pregnant|newborns?)\b|\b\d+(?:\.\d+)?\s*kg\b|\b\d+\s*(?:years?|months?)(?:\s*old)?\b/gi;
+const PERSON = /\b(?:adults?|child(?:ren)?|kids?|infants?|bab(?:y|ies)|toddlers?|teen(?:ager)?s?|elderly|pregnant|newborns?)\b|\b\d+(?:\.\d+)?\s*kg\b|\b\d+\s*-?\s*(?:years?|months?|weeks?)[\s-]*old\b|\baged\s+\d+/gi;   // an age needs "old" / "aged": "every 6 months" is not a person
 const INTAKE = /\b(?:take|takes|taking|swallow\w*|chew\w*|give|gives|giving|administer\w*)\b/i;
 // The volume of water and the strength a sentence gives a figure ("per quart", "5%", "4-6%").
 const VOLUME = /\b(?:quarts?|lit(?:re|er)s?|gallons?|canteens?|pints?)\b/gi, PERCENT = /\b\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?\s*(?:%|per ?cent)/gi;
@@ -228,29 +230,38 @@ export function guardMedicine(q, answer, prior = [], {chat = false, sources = []
   let text = String(answer);
   const rows = (Array.isArray(sources) ? sources : [sources]).flatMap(rowsOf), cut = [];
   const said = String(q) + "\n" + userTurns(prior), convo = medicinesIn(said);
-  // No source shown (Chat's general path): every mg-type figure is removed. The other amounts (g, ml, spoons, drops,
-  // every N hours, for N days...) only where they can be a dose: the conversation or this answer names a medicine, or
-  // the sentence is about taking / giving, names a person, holds an mg figure, or uses a medicine's own unit (tablets,
-  // capsules, puffs...) outside water treatment. So a recipe, bleach drops for water, an ORS recipe or "check every 2
-  // hours" stay, without the medicine pointer.
+  // Only figures that can be a medicine dose are this guard's: an mg-type figure, or another amount (g, ml, spoons,
+  // drops, every N hours, for N days...) in a sentence where it can be a dose: the conversation or this answer names a
+  // medicine, or the sentence is about taking / giving, names a person, holds an mg figure, or uses a medicine's own
+  // unit (tablets, capsules, puffs...) outside water treatment. Those must be in a shown source row, or they are removed
+  // with the medicine pointer. Other amounts (a recipe, bleach drops for water, an ORS recipe, "check circulation every
+  // 2 hours") are never given the medicine pointer: in Chat they stay; on Ask the Manuals the amount guard (exact.js:
+  // figures not in the sources become "[amount removed]" with a "check the cited pages" note; dose.js for water doses)
+  // checks them against the sources.
   const medTalk = MED.test(said) || radiationIodine(said) || MED.test(text);
-  const doseContext = sen => medTalk || INTAKE.test(sen) || persons(sen).size > 0 || hasAlways(sen) || (MED_UNIT.test(sen) && !waterOnly(sen));
+  // about a medicine (gets the medicine pointer when a figure is removed); an mg figure alone (water treatment's
+  // "16 mg iodine tablets") is checked too, but its removal gets the short CHECK_SOURCE note instead
+  const medicinal = sen => medTalk || INTAKE.test(sen) || persons(sen).size > 0 || (MED_UNIT.test(sen) && !waterOnly(sen));
+  const doseContext = sen => medicinal(sen) || hasAlways(sen);
+  let medCut = false;
   for (const [a, b] of sentenceSpans(text)){
     const sen = text.slice(a, b), drugs = medicinesIn(sen).size ? medicinesIn(sen) : medicinesIn(text.slice(0, a)).size ? medicinesIn(text.slice(0, a)) : convo;
-    if (!rows.length && !doseContext(sen)) continue;
+    if (!doseContext(sen)) continue;
     // a clause: up to , ; ( ) or " - " (so "for 1 quart add 5 drops, for 1 gallon add 1/4 teaspoon" is two rows); a
     // comma between digits is a thousands separator ("1,000 mg"), not a break
     const cl = []; { const re = /,(?!\d)|(?<!\d),|[;()]|\s-\s/g; let s0 = 0, m; while ((m = re.exec(sen))){ cl.push([s0, m.index]); s0 = m.index + m[0].length; } cl.push([s0, sen.length]); }
     for (const [c0, c1] of cl){
       const spans = doseLikeSpans(sen.slice(c0, c1)).map(([x, y]) => [a + c0 + x, a + c0 + y]);
       if (!spans.length) continue;
-      if (!grounded(spans.map(([x, y]) => doseKey(text.slice(x, y))), sen, drugs, rows)) cut.push(...spans);
+      if (!grounded(spans.map(([x, y]) => doseKey(text.slice(x, y))), sen, drugs, rows)){ cut.push(...spans); if (medicinal(sen)) medCut = true; }
     }
   }
   const doses = cut.map(([x, y]) => text.slice(x, y));
   for (const [x, y] of cut.slice().sort((p, q2) => q2[0] - p[0])) text = text.slice(0, x) + DOSE_REMOVED + text.slice(y);
-  const pointer = (cut.length > 0 || MED.test(String(q)) || MED.test(text)) && !/1800\s?022\s?222/.test(text);
+  // the medicine pointer only when the text is about a medicine; an amount removed from anything else gets CHECK_SOURCE
+  const pointer = (medCut || MED.test(String(q)) || MED.test(text)) && !/1800\s?022\s?222/.test(text);
   if (pointer) text = text.replace(/\s*$/, "") + "\n\n" + (chat ? CHAT_REFUSAL : POINTER);
+  else if (cut.length) text = text.replace(/\s*$/, "") + "\n\n" + CHECK_SOURCE;
   return {text, removed: cut.length, pointer, doses};
 }
 

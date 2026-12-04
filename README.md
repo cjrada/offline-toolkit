@@ -217,21 +217,27 @@ older US manual differs. The passages used are linked under the answer. Other qu
 
 **Medicine doses: only word for word from the kit's documents, never from the AI** (`www/medicine.js`,
 `www/docs/exact.js` `medicineRoute`; code, not only a prompt rule).
-* **Safety is the output guard**, on both pages and every AI answer as it streams, whatever the question. Every
-  dose-like figure in the AI's text (mg, mcg, ml, tablets, capsules, drops, puffs, sachets, units, spoons, mg/kg,
-  frequencies in digits or words, repeats ("four times", "twice"), multipliers ("2 x 500 mg"), a count of a drug
-  ("eight paracetamol"), "a gram", daily maxima, fractions of a tablet) is removed (*[dose removed]*, with the packet /
-  pharmacist / Healthdirect 1800 022 222 / 000 pointer) unless one row of the sources shown to the reader holds it:
-  the same value however written ("four times daily" = "4 times a day"), every figure of the clause in that one row,
-  the person it names (adults, children, 15 kg) in that row or its heading, the volume of water and strength in that
-  passage, a dosing row (not a water-treatment row) for "take / give", and the same drug. In Chat with no passages
-  shown, every mg-type figure is removed, and the other amounts wherever they can be a dose: the conversation or the
-  answer names a medicine, or the sentence is about taking or giving, names a person, holds an mg figure or uses a
-  medicine's own unit (tablets, capsules, puffs...) outside water treatment. A recipe, bleach drops for water, an ORS
-  recipe or "check every 2 hours" stay, with no medicine pointer. So "Adults take 2 iodine tablets once a day" is removed unless that row is in a
-  shown source, and water-treatment amounts from the shown sources (bleach drops, 16 mg iodine tablets per quart,
-  8 mg of chlorine per litre) are kept. The guard compares with whatever was shown, not with a drug list, so curated
-  medical references added to the index later work as they are.
+* **Safety is the output guard**, on both pages and every AI answer as it streams, whatever the question. A figure
+  that can be a medicine dose is removed (*[dose removed]*) unless one row of the sources shown to the reader holds it.
+  - **Which figures:** mg / mcg / IU / mg/kg figures always count. So do ml, tablets, capsules, drops, puffs, sachets,
+    units, spoons, frequencies in digits or words, repeats ("four times", "twice"), multipliers ("2 x 500 mg"), a
+    count of a drug ("eight paracetamol"), "a gram", daily maxima and fractions of a tablet, wherever the text can be
+    about a dose: the conversation or the answer names a medicine, or the sentence is about taking or giving, names a
+    person, holds an mg figure, or uses a medicine's own unit (tablets, capsules, puffs...) outside water treatment.
+  - **What "holds it" means:** the same value however written ("four times daily" = "4 times a day", "1,000 mg" =
+    "1000 mg"), every figure of the clause in that one row, the person it names (adults, children, 15 kg; an age needs
+    "old" or "aged") in that row or its heading, the volume of water and strength in that passage, a dosing row (not a
+    water-treatment row) for "take / give", and the same drug.
+  - **What the reader is told:** a removal from a text about a medicine adds the packet / pharmacist / Healthdirect
+    1800 022 222 / 000 pointer (in Chat also to Ask the Manuals). Any other removal adds only a short "check the
+    kit's manuals" note.
+  - **Other amounts** (a recipe, bleach drops, an ORS recipe, "check circulation every 2 hours", "rotate for 3 days")
+    are not medicine doses and never get the medicine pointer. In Chat they stay. On Ask the Manuals the amount guard
+    (`exact.js`, and `dose.js` for water doses) checks them against the sources, as before.
+  - So "Adults take 2 iodine tablets once a day" is removed unless that row is in a shown source, while water-treatment
+    amounts from the shown sources (bleach drops, 16 mg iodine tablets per quart, 8 mg of chlorine per litre) are kept.
+    The guard compares with whatever was shown, not with a drug list, so curated medical references added to the index
+    later work as they are.
 * **Routing only decides what is shown.** A medicine dose question (it names a medicine and asks for an amount, uses
   a dose word, quotes an mg dose, or in Chat asks for an amount after a medicine turn) is not sent to the AI:
   * **Ask the Manuals** shows the retrieved source lines holding the dose word for word in the *exact wording* box,

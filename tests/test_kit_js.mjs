@@ -874,7 +874,8 @@ await test("output guard: water treatment from the shown sources is kept; the sa
       "Use 5 drops per litre of clear water.", "Mix half a teaspoon of salt and 6 teaspoons of sugar in 1 litre of water."]){
     kept(see("How do I make water safe after fallout?", a, SRC), a, "in the shown source: " + a);
     // no source shown: mg figures are removed; drops and spoons for water are not a medicine dose (review 7221798793 #3)
-    if (/\bmg\b/.test(a)) gone(see("How do I make water safe after fallout?", a), /16 mg|8 mg/, "no source shown: " + a);
+    if (/\bmg\b/.test(a)){ const g = see("How do I make water safe after fallout?", a); gone(g, /16 mg|8 mg/, "no source shown: " + a);
+      assert.equal(g.pointer, false, "water treatment is not a medicine: no medicine pointer"); assert.ok(g.text.endsWith(MD.CHECK_SOURCE), g.text); }
     else kept(see("How do I make water safe after fallout?", a, [], [], true), a, "no source shown, not a medicine: " + a);
   }
   // the WA DoH / USMC rows as Ask the Manuals shows them: the sources the search returns (a page's chunks merged, so
@@ -883,7 +884,20 @@ await test("output guard: water treatment from the shown sources is kept; the sa
   const A = [...wh.map(h => h.t), ...E.extractExact(wix, wq, wh).flatMap(b => b.excerpts)];
   for (const a of ["With 4-6% bleach use 2 drops per quart of clear water, 4 drops if cloudy [2].", "Add 5 drops per quart [1].", "For 1 quart add 5 drops, for 1 gallon add 1/4 teaspoon [1]."])
     kept(see("How much bleach do I add to water?", a, A), a, a);
-  gone(see("How much bleach do I add to water?", "Add 20 drops per gallon.", A), /20 drops/, "not a source figure");
+  // a non-medicine figure not in the sources: the page's amount guard (exact.js, after this guard) removes it, with no
+  // medicine pointer
+  const page = (q, a, src) => { const g = see(q, a, src); return {g, shown: E.guardAnswer(g.text, src.join("\n\n")).text.replace(/\u0001/g, "[amount removed]")}; };
+  const p20 = page("How much bleach do I add to water?", "Add 20 drops per gallon.", A);
+  assert.equal(p20.shown, "Add [amount removed]."); assert.equal(p20.g.pointer, false);
+  // Chat with first aid passages: bleach drops, an ORS recipe, "check circulation" are not a medicine: kept, no pointer
+  const FA = ["Snake bite\nApply a pressure immobilisation bandage. Call 000."];
+  for (const a of ["Add 8 drops of unscented 5% bleach per gallon.", "Mix half a teaspoon of salt and 6 teaspoons of sugar in 1 litre of water.",
+      "Check circulation every 2 hours.", "Rotate stored water every 6 months; rotate for 3 days."]){
+    const g = see("Bitten by a snake, what now?", a, FA, [], true); assert.equal(g.text, a, a); assert.equal(g.pointer, false, a);
+  }
+  // in the shown source row (review 7221798793 #3): kept in Chat too
+  kept(see("How much bleach?", "Add 8 drops of unscented 5% bleach per gallon.", ["Bleach\nAdd 8 drops of unscented 5% bleach per gallon of clear water."], [], true),
+    "Add 8 drops of unscented 5% bleach per gallon.", "bleach row shown");
   // an invented medicine-style line about iodine after fallout is not a water-treatment row
   gone(see("Iodine after fallout?", "Adults take 2 iodine tablets once a day.", SRC), /2 iodine tablets/, "intake line vs water row");
   // ORS spoons are kept only from a shown source; "2 iodine tablets" in the same answer is removed
@@ -934,9 +948,13 @@ await test("output guard: Chat with no passages keeps amounts that are not a med
   for (const [q, a, re] of [["My kid has a fever.", "Give 5 ml every 4 hours.", /5 ml|every 4 hours/], ["Fever?", "Children: 2 tablets every 4 hours.", /2 tablets/],
       ["Fever?", "Use 2 capsules every 4 hours.", /2 capsules/], ["Headache?", "Paracetamol helps. Use 10 ml every 4 hours.", /10 ml/],
       ["Headache?", "Take a gram of it.", /a gram/], ["What about the syrup?", "Use 5 ml.", /5 ml/],
-      ["Iodine after fallout?", "Use 2 iodine tablets each day.", /2 iodine tablets/], ["Bread?", "Mix 500 mg of yeast.", /500 mg/]]){
+      ["Iodine after fallout?", "Use 2 iodine tablets each day.", /2 iodine tablets/]]){
     const g = see(q, a, [], [], true); gone(g, re, q + " / " + a); assert.ok(g.text.endsWith(MD.CHAT_REFUSAL), q);
   }
+  // an mg figure with no source is always removed; in a text that is not about a medicine, with the short check-the-
+  // source note, not the medicine pointer
+  const yeast = see("Bread?", "Mix 500 mg of yeast.", [], [], true);
+  gone(yeast, /500 mg/, "mg, no source"); assert.equal(yeast.pointer, false); assert.ok(yeast.text.endsWith(MD.CHECK_SOURCE), yeast.text);
   // after a medicine turn, amounts are removed (fails safe)
   const P = [{role: "user", content: "How much paracetamol can I give my toddler?"}, {role: "assistant", content: MD.CHAT_REFUSAL}];
   gone(see("And with water?", "Mix it with 5 ml of water.", [], P, true), /5 ml/, "medicine earlier in the chat");
