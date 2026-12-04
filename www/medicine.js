@@ -199,15 +199,22 @@ function rowsOf(src){
   src = String(src); const multi = (src.match(/\n/g) || []).length >= 2, rows = [];
   const spans = multi ? (() => { const o = []; let s = 0; for (const l of src.split("\n")){ o.push([s, s + l.length]); s += l.length + 1; } return o; })() : sentenceSpans(src);
   // One line may hold several age bands ("6-12 years: 250 mg. 12 years and over: 500 mg", "1-5 years: 5 ml; 6-12
-  // years: 10 ml"): a figure belongs to the band in its own part, so a line is split at "; " / ". " and before a person
-  // or age that follows a figure.
+  // years: 10 ml"): a figure belongs to its own band. A line is cut only where a NEW band starts after a figure: a
+  // person or age that labels what follows (a ":" or a figure right after it). The rest of a band stays with it
+  // ("Adults: 2 tablets every 4 to 6 hours; maximum 8 tablets in 24 hours" is one row), and a person that trails its
+  // figures ("1 to 2 tablets every 6 to 8 hours, adults and children over 12") belongs to them.
   const parts = [];
   for (const [a, b] of spans){
-    const t = src.slice(a, b), cuts = [0], re = /;\s+|\.\s+(?=\S)/g; let m;
-    while ((m = re.exec(t))) cuts.push(m.index + m[0].length);
-    for (const p of t.matchAll(PERSON)) if (doseLikeSpans(t.slice(cuts.filter(c => c <= p.index).at(-1), p.index)).length) cuts.push(p.index);
-    const cs = [...new Set(cuts)].sort((x, y) => x - y);
-    cs.forEach((c, i) => parts.push([a + c, i + 1 < cs.length ? a + cs[i + 1] : b, a]));
+    const t = src.slice(a, b), cuts = [0];
+    for (const p of t.matchAll(PERSON)){
+      const after = t.slice(p.index + p[0].length);
+      const labels = /^[^.;:\n]{0,20}:/.test(after) || (doseLikeSpans(after.slice(0, 25)).some(([x]) => x <= 3));
+      // only a SECOND band: the part before it already has its own person or age and a figure (a leading strength,
+      // "Paracetamol 500 mg tablets: Adults: ...", is the line's label, not a band)
+      const before = t.slice(cuts.at(-1), p.index);
+      if (labels && doseLikeSpans(before).length && new RegExp(PERSON.source, "i").test(before)) cuts.push(p.index);
+    }
+    cuts.forEach((c, i) => parts.push([a + c, i + 1 < cuts.length ? a + cuts[i + 1] : b, a]));
   }
   for (const [a, b, line] of parts){ const t = src.slice(a, b); if (!t.trim()) continue;
     // the passage (up to a blank line) holds a table's notes ("All figures are based on one quart of water")
@@ -280,7 +287,8 @@ export function guardMedicine(q, answer, prior = [], {chat = false, sources = []
   // (a rate per minute or second is never a dose: "press 100 to 120 times a minute"). The medicine must be in this
   // sentence or the one before it, or the sentence is about taking or giving in a medicine conversation and not about
   // breaths or compressions: CPR often follows a medicine ("took his heart medication and collapsed").
-  const CPR = /\b(?:breaths?|compressions?|press(?:es|ing)?|chest|cycles?|cpr)\b/i;
+  // CPR wording: compressions, breaths, CPR, or "press" with a rate or on the chest ("pressing it out of the blister" is not)
+  const CPR = /\b(?:breaths?|compressions?|cpr|resuscitat\w*)\b|\bpress(?:es|ing)?\b(?=[^.;]{0,40}\b(?:times|minute|second|chest|hard|fast)\b)|\bon\s+the\s+chest\b/i;
   const repeatContext = (sen, prev) => MED.test(sen) || MED.test(prev) || hasAlways(sen) || (MED_UNIT.test(sen) && !waterOnly(sen)) ||
     (medTalk && (INTAKE.test(sen) || /\b(?:use|apply|inhale)\s+(?:it|them|this|these|one)\b/i.test(sen)) && !CPR.test(sen));
   let medCut = false;

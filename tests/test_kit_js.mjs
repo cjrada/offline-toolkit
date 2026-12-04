@@ -1077,6 +1077,7 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
     assert.equal(g.text, a2, a2); assert.equal(g.removed, 0); assert.equal(g.pointer, false, a2);
   }
   gone(see("How much paracetamol?", "Take it twice.", [], [], true), /twice/, "a repeat that points back to the drug");
+  gone(see("How much Panadol?", "Take it twice, pressing it out of the blister first.", [], [], true), /twice/, "'pressing' a blister is not CPR");
   assert.equal(see("Can I give my toddler paracetamol?", "The sources do not give a dose [1].").pointer, true, "a question about using a medicine keeps the pointer");
   // 3. one source line with several bands: a figure belongs to its own band
   const TAB = ["Paracetamol tablets: 6-12 years: 250 mg. 12 years and over: 500 mg to 1000 mg."];
@@ -1085,6 +1086,18 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
   const SYR = ["Paracetamol syrup: 1-5 years: 5 ml; 6-12 years: 10 ml every 4 hours."];
   gone(see("Paracetamol syrup?", "For 1 to 5 years: 10 ml.", SYR), /10 ml/, "the next band's figure");
   kept(see("Paracetamol syrup?", "For 1 to 5 years: 5 ml.", SYR), "For 1 to 5 years: 5 ml.", "its own band, written differently");
+  // review 7417720374: a line is cut only where a NEW band starts, so a dose quoted word for word is never removed
+  const L1 = "Paracetamol 500 mg tablets: Adults: 2 tablets every 4 to 6 hours; maximum 8 tablets in 24 hours.";
+  kept(see("Paracetamol?", L1, [L1]), L1, "one-line source, word for word");
+  kept(see("Paracetamol?", "Adults: take 2 tablets every 4 to 6 hours, with a maximum of 8 tablets in 24 hours.", ["Paracetamol\n" + L1 + "\nStore below 25 degrees."]),
+    "Adults: take 2 tablets every 4 to 6 hours, with a maximum of 8 tablets in 24 hours.", "the maximum after '; '");
+  kept(see("Paracetamol?", "Adults: do not take more than 8 tablets in 24 hours.",
+    ["Paracetamol tablets\nAdults: 2 tablets every 4 to 6 hours. Do not take more than 8 tablets in 24 hours.\nStore below 25."]),
+    "Adults: do not take more than 8 tablets in 24 hours.", "the maximum after '. '");
+  const L4 = "Children 1-5 years: 5 ml; maximum 4 doses in 24 hours.";
+  kept(see("Paracetamol syrup?", L4, ["Paracetamol syrup\n" + L4 + "\nChildren 6-12 years: 10 ml; maximum 4 doses in 24 hours."]), L4, "one band per line");
+  kept(see("Ibuprofen?", "For adults, 1 to 2 tablets every 6 to 8 hours.", ["Ibuprofen\nIbuprofen 200 mg: 1 to 2 tablets every 6 to 8 hours, adults and children over 12.\nStore dry."]),
+    "For adults, 1 to 2 tablets every 6 to 8 hours.", "a person trailing its figures");
 });
 await test("chat: first aid questions are detected conservatively", () => {
   for (const q of ["My friend was just bitten by a snake on the leg. What do I do?", "I got stung by a bluebottle at Bondi.", "I just burnt my hand on the camp stove.",
