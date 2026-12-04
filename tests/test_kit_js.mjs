@@ -1125,6 +1125,20 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
       gone(see("Paracetamol?", bad, src2), /2 tablets/, `${src} / ${bad}`);
     kept(see("Paracetamol?", "For adults, 2 tablets every 4 to 6 hours.", src2), "For adults, 2 tablets every 4 to 6 hours.", src);
   }
+  // review 7418277865: a leading group with its own instruction ("ask a doctor") is closed too, also as a heading line;
+  // a person right after "not / except" is not the row's person
+  for (const [src, bad, good] of [
+      ["Children under 6 years: ask a doctor. Adults: 2 tablets every 4 to 6 hours.", "For children under 6 years, 2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."],
+      ["Children under 12: consult a pharmacist; adults, 2 tablets every 4 to 6 hours.", "For children under 12, 2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."],
+      ["Babies under 3 months: only on medical advice. Children 6-12 years: 1 tablet.", "For babies under 3 months, 1 tablet.", "For children 6-12 years, 1 tablet."],
+      ["Children under 6 years: ask a doctor.\nAdults: 2 tablets every 4 to 6 hours.", "For children under 6 years, 2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."],
+      ["Adults, not pregnant women: 2 tablets every 4 to 6 hours.", "For pregnant women, 2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."]]){
+    const src2 = ["Paracetamol\n" + src + "\nStore dry."];
+    gone(see("Paracetamol?", bad, src2), /\d+ tablets?/, `${src} / ${bad}`);
+    kept(see("Paracetamol?", good, src2), good, `${src} / ${good}`);
+  }
+  kept(see("Paracetamol?", "For children under 12, 1 tablet every 6 hours.", ["Paracetamol\nChildren (under 12):\n1 tablet every 6 hours.\nStore dry."]),
+    "For children under 12, 1 tablet every 6 hours.", "a bare label line is still a heading");
   // lists of people (no negation) still lead their band
   for (const src of ["Adults, children over 12: 2 tablets every 4 to 6 hours.", "Adults and children over 12: 2 tablets every 4 to 6 hours."])
     for (const a2 of ["For adults, 2 tablets every 4 to 6 hours.", "For children over 12, 2 tablets every 4 to 6 hours."])

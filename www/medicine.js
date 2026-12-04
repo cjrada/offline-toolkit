@@ -219,7 +219,10 @@ function rowsOf(src){
     const NEGATED = /\b(?:not|never|avoid\w*|unsuitable|contraindicated|don'?t|must not|should not)\b/i;
     pieces.forEach(([p0, p1], i) => {
       const {f: pf, p: pp} = kind[i];
-      if (pp && !pf && NEGATED.test(t.slice(p0, p1))){
+      // ... and so is one with its own text after the label ("Children under 6 years: ask a doctor", "Babies under 3
+      // months: only on medical advice"): only a bare label ("Children (under 12):", "Adults, children over 12:") or a
+      // list of people leads the next band
+      if (pp && !pf && (NEGATED.test(t.slice(p0, p1)) || !bareLabel(t.slice(p0, p1)))){
         if (p0 > start) parts.push([a + start, a + p0, a]);
         parts.push([a + p0, a + p1, a, true]); start = p1; fig = per = false; return;
       }
@@ -259,7 +262,15 @@ const personKey = w => { w = w.toLowerCase().replace(/[–]/g, "-").replace(/\s+
   const age = w.match(/^(\d+(?:\.\d+)?)(?:\s*(?:-|to)\s*(\d+(?:\.\d+)?))?\s*-?\s*(year|yr|month|week)/);
   if (age) return `${age[1]}${age[2] ? "-" + age[2] : ""} ${age[3] === "yr" ? "year" : age[3]}`;
   return w.replace(/^child$/, "children").replace(/^(adult|kid|infant|toddler|teen|teenager|newborn)$/, "$1s").replace(/^baby$/, "babies"); };
-const persons = t => new Set([...String(t).matchAll(PERSON)].map(m => personKey(m[0])));
+// A person right after a negation is not the row's person: "Adults, not pregnant women: 2 tablets" is not for pregnancy.
+const negatedAt = (t, i) => /\b(?:not|never|except|excluding|unless|other than|but not|apart from)\b[^.;:]{0,15}$/i.test(String(t).slice(Math.max(0, i - 30), i));
+const persons = t => new Set([...String(t).matchAll(PERSON)].filter(m => !negatedAt(t, m.index)).map(m => personKey(m[0])));
+// A bare label: people and ages and nothing else ("Children (under 12):", "Adults, children over 12", "Babies 3-6
+// months"); text of its own ("ask a doctor", "only on medical advice") makes it a closed group.
+// Only the text AFTER the last person counts: "Paracetamol tablets: 6-12 years," is a bare label.
+const bareLabel = t => { t = String(t); const ms = [...t.matchAll(PERSON)], last = ms.at(-1);
+  const after = last ? t.slice(last.index + last[0].length) : t;
+  return !after.replace(/\b(?:and|or|over|under|above|below|from|to|aged?|ages|years?|yrs?|months?|weeks?|old|plus|only|all)\b|\d+(?:\.\d+)?|[^a-z]/gi, " ").trim(); };
 // People a sentence is about, for deciding whether it can be a dose: "every / for / after N months" is a time, not an age.
 const aboutPeople = t => [...String(t).matchAll(PERSON)].some(m => !(/^\d/.test(m[0]) && /\b(?:every|for|after|within|each|in|over|than)\s*$/i.test(String(t).slice(Math.max(0, m.index - 12), m.index))));
 // Is this clause's figures-set, said in this sentence about this drug context, one row of the shown sources?
