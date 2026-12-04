@@ -209,7 +209,7 @@ function rowsOf(src){
   const parts = [];
   const hasPerson = x => new RegExp(PERSON.source, "i").test(x), hasFig = x => doseLikeSpans(x).length > 0;
   for (const [a, b] of spans){
-    const t = src.slice(a, b), seps = /;\s*|(?<!\d),\s*|,(?!\d)\s*|\.\s+(?=\S)|\s+and\s+/g, pieces = []; let s0 = 0, m;
+    const t = src.slice(a, b), seps = /;\s*|(?<!\d),\s*|,(?!\d)\s*|\.\s+(?=\S)|\s+and\s+(?!(?:under|over|younger|older|above|below|up)\b)/g, pieces = []; let s0 = 0, m;
     while ((m = seps.exec(t))){ pieces.push([s0, m.index + m[0].length]); s0 = m.index + m[0].length; }
     pieces.push([s0, t.length]);
     let start = 0, fig = false, per = false;
@@ -244,7 +244,10 @@ function rowsOf(src){
     const keys = new Set(doseLikeSpans(t).map(([x, y]) => doseKey(t.slice(x, y))));
     // the row's own heading: the lines just above it that hold no figure ("Children (under 12):")
     // (an excluded group, "Not for children under 6 years", is never a heading for the band after it)
-    let head = ""; for (let i = rows.length - 1; i >= 0 && rows.length - i <= 2 && !rows[i].keys.size && !rows[i].excluded; i--) head = rows[i].t + "\n" + head;
+    // and a heading is only a bare label of people right above the row: the search stops at any other figure-free line
+    // ("Babies under 3 months:" / "Do not give." / "Children 6-12 years: 1 tablet." gives the babies no heading)
+    let head = ""; for (let i = rows.length - 1; i >= 0 && rows.length - i <= 2 && !rows[i].keys.size && !rows[i].excluded &&
+      new RegExp(PERSON.source, "i").test(rows[i].t) && bareLabel(rows[i].t); i--) head = rows[i].t + "\n" + head;
     rows.push({t, keys, excluded: !!excluded, own: head + t, ctx: src.slice(Math.max(0, line - 300), b), passage: src.slice(p0 < 0 ? 0 : p0, p1 < 0 ? src.length : p1)}); }
   return rows;
 }

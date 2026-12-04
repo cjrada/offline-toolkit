@@ -1139,6 +1139,21 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
   }
   kept(see("Paracetamol?", "For children under 12, 1 tablet every 6 hours.", ["Paracetamol\nChildren (under 12):\n1 tablet every 6 hours.\nStore dry."]),
     "For children under 12, 1 tablet every 6 hours.", "a bare label line is still a heading");
+  // review 7418617893: "and younger / and under" is part of the label, not a split; a heading followed by a figure-free
+  // instruction line heads nothing
+  for (const lab of ["Children 12 years and younger", "Children 12 and under", "Children 12 years and under", "Children aged 12 and under"])
+    for (const sep of [" ", "\n"]){
+      const src2 = ["Paracetamol\n" + lab + ": ask a doctor." + sep + "Adults: 2 tablets every 4 to 6 hours.\nStore dry."];
+      gone(see("Paracetamol?", "For children under 12, 2 tablets every 4 to 6 hours.", src2), /2 tablets/, lab);
+      kept(see("Paracetamol?", "For adults, 2 tablets every 4 to 6 hours.", src2), "For adults, 2 tablets every 4 to 6 hours.", lab);
+    }
+  for (const h of ["Babies under 3 months:", "Babies under 3 months of age:"]){
+    const src2 = ["Paracetamol\n" + h + "\nDo not give.\nChildren 6-12 years: 1 tablet.\nStore dry."];
+    gone(see("Paracetamol?", "For babies under 3 months, 1 tablet.", src2), /1 tablet/, h);
+    kept(see("Paracetamol?", "For children 6-12 years, 1 tablet.", src2), "For children 6-12 years, 1 tablet.", h);
+  }
+  kept(see("Paracetamol?", "For adults, 2 tablets every 4 to 6 hours.", ["Paracetamol\nAdults and children 12 years and older:\n2 tablets every 4 to 6 hours.\nStore dry."]),
+    "For adults, 2 tablets every 4 to 6 hours.", "'and older' heading");
   // review 7418417370: "N years of age" is still a bare label
   for (const [src, a2] of [["Adults and children over 12 years of age:\n2 tablets every 4 to 6 hours.", "For adults, 2 tablets every 4 to 6 hours."],
       ["Children 6-12 years of age:\n1 tablet every 6 hours.", "For children 6-12 years, 1 tablet every 6 hours."],
