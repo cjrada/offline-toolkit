@@ -42,7 +42,8 @@ const MED_NAMES = "paracetamol|acetaminophen|panadol|panamax|dymadon|ibuprofen|n
   "tramadol|oxycodone|endone|morphine|fentanyl|naproxen|naprosyn|diclofenac|voltaren|celecoxib|meloxicam|" +
   "antibiotics?|amox[iy]cillin|augmentin|penicillin|flucloxacillin|cephalexin|keflex|doxycycline|azithromycin|ciprofloxacin|metronidazole|trimethoprim|" +
   "antihistamines?|loratadine|claratyne|cetirizine|zyrtec|fexofenadine|telfast|promethazine|phenergan|diphenhydramine|" +
-  "prednisolone|prednisone|dexamethasone|salbutamol|ventolin|adrenaline|epinephrine|epipen|insulin|metformin|warfarin|" +
+  "prednisolone|prednisone|dexamethasone|salbutamol|ventolin|asmol|airomir|symbicort|seretide|flixotide|pulmicort|budesonide|" +
+  "inhalers?|puffers?|spacers?|nebuli[sz]ers?|auto-?injectors?|anapen|adrenaline|epinephrine|epipen|insulin|metformin|warfarin|" +
   "potassium\\s+iod(?:ide|ate)|ki|thyrosafe|iosat|thyroshield|" +
   "diazepam|valium|temazepam|melatonin|loperamide|gastrostop|ondansetron|maxolon|metoclopramide|hydralyte|" +
   "medicines?|medications?|meds|painkillers?|pain ?relie(?:f|vers?)|analgesics?|drugs?|syrups?";
@@ -52,10 +53,10 @@ export const MED = new RegExp(`\\b(?:${MED_NAMES})\\b`, "i");
 const SAME_DRUG = [["paracetamol", "acetaminophen", "panadol", "panamax", "dymadon"], ["ibuprofen", "nurofen", "advil"],
   ["aspirin", "disprin", "cartia"], ["amoxicillin", "amoxycillin", "augmentin"], ["diclofenac", "voltaren"], ["naproxen", "naprosyn"],
   ["oxycodone", "endone"], ["cephalexin", "keflex"], ["loratadine", "claratyne"], ["cetirizine", "zyrtec"], ["fexofenadine", "telfast"],
-  ["promethazine", "phenergan"], ["salbutamol", "ventolin"], ["adrenaline", "epinephrine", "epipen"], ["diazepam", "valium"],
+  ["promethazine", "phenergan"], ["salbutamol", "ventolin", "asmol", "airomir"], ["adrenaline", "epinephrine", "epipen", "anapen"], ["diazepam", "valium"],
   ["loperamide", "gastrostop"], ["metoclopramide", "maxolon"],
   ["potassium iodide", "potassium iodate", "ki", "thyrosafe", "iosat", "thyroshield"]];
-const GENERIC_MED = /^(?:medicines?|medications?|meds|painkillers?|pain ?relie(?:f|vers?)|analgesics?|drugs?|syrups?|antibiotics?|antihistamines?)$/i;
+const GENERIC_MED = /^(?:inhalers?|puffers?|spacers?|nebuli[sz]ers?|auto-?injectors?|medicines?|medications?|meds|painkillers?|pain ?relie(?:f|vers?)|analgesics?|drugs?|syrups?|antibiotics?|antihistamines?)$/i;
 const canonical = w => { w = w.toLowerCase().replace(/\s+/g, " "); const g = SAME_DRUG.find(g => g.includes(w)); return g ? g[0] : w; };
 // The named medicines in text, as canonical names ("Panadol" -> "paracetamol").
 export const medicinesIn = text => new Set([...String(text).matchAll(new RegExp(MED.source, "gi"))].map(m => m[0]).filter(w => !GENERIC_MED.test(w)).map(canonical));
@@ -98,13 +99,15 @@ const IN_MED = new RegExp(`(?<![\\w./])${MULT}${N}\\s*(?:[a-z][a-z'-]*\\s+)?(?:$
   `|\\b(?:(?:one|two|three)\\s+and\\s+)?(?:an?\\s+)?(?:half|quarter|third)\\s+(?:of\\s+)?(?:an?\\s+)?(?:${UNIT})\\b` +
   // a daily maximum with no unit: "max 6 in a day", "no more than 8 in 24 hours", "up to 4 a day"
   `|\\b(?:max(?:imum)?(?:\\s+of)?|up to|no more than|not more than)\\s+${N}\\s*(?:\\w+\\s+)?(?:in|a|per|each)\\s+(?:a\\s+)?(?:day|24\\s*h\\w*)\\b` +
-  // a repeat with no "a day": "500 mg paracetamol four times", "twice"
-  `|\\b(?:twice|thrice|${N}\\s*times)\\b` +
   // a count of a medicine itself: "eight paracetamol", "40 Panadol", "2 children's Nurofen"
   `|(?<![\\w./])${N}\\s*(?:(?!(?:${UNIT}|mg|mcg|milligrams?|micrograms?|µg|ug|iu)\\b)[a-z][a-z'-]*\\s+)?(?:${MED_NAMES})\\b` +
   // "a gram", "half a gram", "a millilitre"
   `|\\b(?:an?|half\\s+an?)\\s+(?:gram|millilit(?:re|er))s?\\b`, "gi");
 // Units that are a medicine's own ("2 tablets", "10 units"), outside water treatment ("2 iodine tablets per quart").
+// A repeat with no "a day" ("500 mg paracetamol four times", "twice") or a count per go ("500 mg, two at a time"): a
+// dose only where the sentence can be one (repeatContext in guardMedicine), so CPR rates ("100 to 120 times a minute",
+// "repeat 5 times") and "strain the water twice" are never touched.
+const REPEAT = new RegExp(`\\b(?:twice|thrice|${N}\\s*times)\\b|(?<![\\w./])${N}\\s*(?:at\\s+a\\s+time|at\\s+once|each\\s+time|in\\s+one\\s+go)\\b`, "gi");
 const MED_UNIT = /\b(?:tablets?|tabs?|capsules?|caps|caplets?|pills?|puffs?|sachets?|doses?|units?|gtts?)\b/i;
 // The earlier user turns of a conversation, as text (history: [{role, content}] or [string]).
 const userTurns = (history = []) => history.map(m => typeof m === "string" ? m : m.role === "user" ? m.content : "").join("\n");
@@ -134,7 +137,7 @@ const sentenceSpans = t => { const out = [], re = /[.!?](?=\s|$)|\n/g; let s = 0
 // safe). Otherwise only mg-type figures outside water-treatment sentences, and the amounts in a sentence holding one.
 export function medicineDoseSpans(text, {medicine = MED.test(String(text))} = {}){
   text = String(text); const spans = [], add = (re, s, off) => { for (const m of s.matchAll(re)) spans.push([off + m.index, off + m.index + m[0].length]); };
-  if (medicine){ add(ALWAYS, text, 0); add(IN_MED, text, 0); }
+  if (medicine){ add(ALWAYS, text, 0); add(IN_MED, text, 0); add(REPEAT, text, 0); }
   else for (const [a, b] of sentenceSpans(text)){
     const s = text.slice(a, b); if (waterOnly(s) || !hasAlways(s)) continue;          // "16 mg iodine tablets per quart" stays
     add(ALWAYS, s, a); add(IN_MED, s, a);
@@ -148,9 +151,10 @@ export function medicineDoseSpans(text, {medicine = MED.test(String(text))} = {}
 // Every dose-like figure in the AI's text (mg, mcg, ml, tablets / capsules / drops / puffs / sachets / units, spoons,
 // mg/kg, frequencies in digits or words, daily maxima, fractions of a tablet), whatever the question and whether or not
 // a medicine is named.
-export function doseLikeSpans(text){
+// repeats: also bare repeats and counts per go (REPEAT), for a sentence that can be a dose.
+export function doseLikeSpans(text, {repeats = true} = {}){
   text = String(text); const spans = [];
-  for (const re of [ALWAYS, IN_MED]) for (const m of text.matchAll(re)) spans.push([m.index, m.index + m[0].length]);
+  for (const re of repeats ? [ALWAYS, IN_MED, REPEAT] : [ALWAYS, IN_MED]) for (const m of text.matchAll(re)) spans.push([m.index, m.index + m[0].length]);
   spans.sort((x, y) => x[0] - y[0]);
   const out = []; for (const [a, b] of spans){ const l = out.at(-1); if (l && a <= l[1]) l[1] = Math.max(l[1], b); else out.push([a, b]); }
   return out;
@@ -243,6 +247,10 @@ export function guardMedicine(q, answer, prior = [], {chat = false, sources = []
   // "16 mg iodine tablets") is checked too, but its removal gets the short CHECK_SOURCE note instead
   const medicinal = sen => medTalk || INTAKE.test(sen) || persons(sen).size > 0 || (MED_UNIT.test(sen) && !waterOnly(sen));
   const doseContext = sen => medicinal(sen) || hasAlways(sen);
+  // A bare repeat or "N at a time" (REPEAT) counts, with sources shown or not, only where the sentence can be a dose: a
+  // medicine in the conversation, the answer or the sentence (inhaler and puffer included), an mg figure, or a medicine's
+  // own unit outside water treatment. Not take / give or a person: "Give 2 breaths; repeat 5 times" is CPR.
+  const repeatContext = sen => medTalk || hasAlways(sen) || (MED_UNIT.test(sen) && !waterOnly(sen));
   let medCut = false;
   for (const [a, b] of sentenceSpans(text)){
     const sen = text.slice(a, b), drugs = medicinesIn(sen).size ? medicinesIn(sen) : medicinesIn(text.slice(0, a)).size ? medicinesIn(text.slice(0, a)) : convo;
@@ -251,7 +259,7 @@ export function guardMedicine(q, answer, prior = [], {chat = false, sources = []
     // comma between digits is a thousands separator ("1,000 mg"), not a break
     const cl = []; { const re = /,(?!\d)|(?<!\d),|[;()]|\s-\s/g; let s0 = 0, m; while ((m = re.exec(sen))){ cl.push([s0, m.index]); s0 = m.index + m[0].length; } cl.push([s0, sen.length]); }
     for (const [c0, c1] of cl){
-      const spans = doseLikeSpans(sen.slice(c0, c1)).map(([x, y]) => [a + c0 + x, a + c0 + y]);
+      const spans = doseLikeSpans(sen.slice(c0, c1), {repeats: repeatContext(sen)}).map(([x, y]) => [a + c0 + x, a + c0 + y]);
       if (!spans.length) continue;
       if (!grounded(spans.map(([x, y]) => doseKey(text.slice(x, y))), sen, drugs, rows)){ cut.push(...spans); if (medicinal(sen)) medCut = true; }
     }

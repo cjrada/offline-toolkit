@@ -220,10 +220,13 @@ older US manual differs. The passages used are linked under the answer. Other qu
 * **Safety is the output guard**, on both pages and every AI answer as it streams, whatever the question. A figure
   that can be a medicine dose is removed (*[dose removed]*) unless one row of the sources shown to the reader holds it.
   - **Which figures:** mg / mcg / IU / mg/kg figures always count. So do ml, tablets, capsules, drops, puffs, sachets,
-    units, spoons, frequencies in digits or words, repeats ("four times", "twice"), multipliers ("2 x 500 mg"), a
-    count of a drug ("eight paracetamol"), "a gram", daily maxima and fractions of a tablet, wherever the text can be
-    about a dose: the conversation or the answer names a medicine, or the sentence is about taking or giving, names a
-    person, holds an mg figure, or uses a medicine's own unit (tablets, capsules, puffs...) outside water treatment.
+    units, spoons, frequencies in digits or words, multipliers ("2 x 500 mg"), a count of a drug ("eight paracetamol"),
+    "a gram", daily maxima and fractions of a tablet, wherever the text can be about a dose: the conversation or the
+    answer names a medicine (inhalers and puffers too), or the sentence is about taking or giving, names a person,
+    holds an mg figure, or uses a medicine's own unit (tablets, capsules, puffs...) outside water treatment. Bare
+    repeats ("four times", "twice") and "two at a time" count only in a sentence that names a medicine, holds an mg
+    figure or a medicine's unit, so CPR rates ("100 to 120 times a minute", "repeat 5 times") and "strain the water
+    twice" stay.
   - **What "holds it" means:** the same value however written ("four times daily" = "4 times a day", "1,000 mg" =
     "1000 mg"), every figure of the clause in that one row, the person it names (adults, children, 15 kg; an age needs
     "old" or "aged") in that row or its heading, the volume of water and strength in that passage, a dosing row (not a
