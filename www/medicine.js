@@ -214,8 +214,15 @@ function rowsOf(src){
     pieces.push([s0, t.length]);
     let start = 0, fig = false, per = false;
     const kind = pieces.map(([p0, p1]) => ({f: hasFig(t.slice(p0, p1)), p: hasPerson(t.slice(p0, p1))}));
-    pieces.forEach(([p0], i) => {
+    // a person-only piece with a negation ("Not for children under 6 years", "do not give to children under 12") is an
+    // excluded group: its own band with no figure, wherever it is on the line, so it backs no dose
+    const NEGATED = /\b(?:not|never|avoid\w*|unsuitable|contraindicated|don'?t|must not|should not)\b/i;
+    pieces.forEach(([p0, p1], i) => {
       const {f: pf, p: pp} = kind[i];
+      if (pp && !pf && NEGATED.test(t.slice(p0, p1))){
+        if (p0 > start) parts.push([a + start, a + p0, a]);
+        parts.push([a + p0, a + p1, a, true]); start = p1; fig = per = false; return;
+      }
       // a person-only piece followed by a figure-only piece is the LABEL of the next band ("12 years and over, 500 mg");
       // it trails the band before it only at the end of the line or before a piece with its own person
       const next = kind.slice(i + 1).find(k => k.f || k.p), leads = pp && !pf && next && next.f && !next.p;
@@ -228,13 +235,14 @@ function rowsOf(src){
     });
     parts.push([a + start, b, a]);
   }
-  for (const [a, b, line] of parts){ const t = src.slice(a, b); if (!t.trim()) continue;
+  for (const [a, b, line, excluded] of parts){ const t = src.slice(a, b); if (!t.trim()) continue;
     // the passage (up to a blank line) holds a table's notes ("All figures are based on one quart of water")
     const p0 = src.lastIndexOf("\n\n", a), p1 = src.indexOf("\n\n", b);
     const keys = new Set(doseLikeSpans(t).map(([x, y]) => doseKey(t.slice(x, y))));
     // the row's own heading: the lines just above it that hold no figure ("Children (under 12):")
-    let head = ""; for (let i = rows.length - 1; i >= 0 && rows.length - i <= 2 && !rows[i].keys.size; i--) head = rows[i].t + "\n" + head;
-    rows.push({t, keys, own: head + t, ctx: src.slice(Math.max(0, line - 300), b), passage: src.slice(p0 < 0 ? 0 : p0, p1 < 0 ? src.length : p1)}); }
+    // (an excluded group, "Not for children under 6 years", is never a heading for the band after it)
+    let head = ""; for (let i = rows.length - 1; i >= 0 && rows.length - i <= 2 && !rows[i].keys.size && !rows[i].excluded; i--) head = rows[i].t + "\n" + head;
+    rows.push({t, keys, excluded: !!excluded, own: head + t, ctx: src.slice(Math.max(0, line - 300), b), passage: src.slice(p0 < 0 ? 0 : p0, p1 < 0 ? src.length : p1)}); }
   return rows;
 }
 // People and ages a figure is for. An age is any "N years / months / weeks", also a band ("6 to 12 years", "under 6
