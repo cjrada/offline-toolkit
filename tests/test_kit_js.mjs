@@ -1014,6 +1014,12 @@ await test("output guard: an age band, CPR after a medicine, one source line wit
     const g = see(q, a, CPR, prior, true); assert.equal(g.text, a, q); assert.equal(g.pointer, false, q);
   }
   gone(see("Paracetamol?", "Take 500 mg paracetamol four times.", ["Paracetamol adults 500 mg."]), /four times|500 mg/, "a medicine repeat");
+  // review 7417521367: an overdose followed by CPR keeps the CPR rate; "Take it twice." after a medicine is still a dose
+  for (const a2 of ["Press 100 to 120 times a minute.", "Give 30 compressions, then 2 breaths; repeat this cycle 5 times."]){
+    const g = see("I took paracetamol earlier. My friend collapsed, how do I do CPR?", a2, CPR, [], true);
+    assert.equal(g.text, a2, a2); assert.equal(g.removed, 0); assert.equal(g.pointer, false, a2);
+  }
+  gone(see("How much paracetamol?", "Take it twice.", [], [], true), /twice/, "a repeat that points back to the drug");
   assert.equal(see("Can I give my toddler paracetamol?", "The sources do not give a dose [1].").pointer, true, "a question about using a medicine keeps the pointer");
   // 3. one source line with several bands: a figure belongs to its own band
   const TAB = ["Paracetamol tablets: 6-12 years: 250 mg. 12 years and over: 500 mg to 1000 mg."];
