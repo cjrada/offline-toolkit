@@ -107,7 +107,7 @@ const IN_MED = new RegExp(`(?<![\\w./])${MULT}${N}\\s*(?:[a-z][a-z'-]*\\s+)?(?:$
 // A repeat with no "a day" ("500 mg paracetamol four times", "twice") or a count per go ("500 mg, two at a time"): a
 // dose only where the sentence can be one (repeatContext in guardMedicine), so CPR rates ("100 to 120 times a minute",
 // "repeat 5 times") and "strain the water twice" are never touched.
-const REPEAT = new RegExp(`\\b(?:twice|thrice|${N}\\s*times)\\b|(?<![\\w./])${N}\\s*(?:at\\s+a\\s+time|at\\s+once|each\\s+time|in\\s+one\\s+go)\\b`, "gi");
+const REPEAT = new RegExp(`\\b(?:twice|thrice|${N}\\s*times)\\b(?!\\s*(?:a|per|each|every)\\s+(?:minute|min|second|sec)s?\\b)|(?<![\\w./])${N}\\s*(?:at\\s+a\\s+time|at\\s+once|each\\s+time|in\\s+one\\s+go)\\b`, "gi");
 const MED_UNIT = /\b(?:tablets?|tabs?|capsules?|caps|caplets?|pills?|puffs?|sachets?|doses?|units?|gtts?)\b/i;
 // The earlier user turns of a conversation, as text (history: [{role, content}] or [string]).
 const userTurns = (history = []) => history.map(m => typeof m === "string" ? m : m.role === "user" ? m.content : "").join("\n");
@@ -191,22 +191,42 @@ export function doseKey(fig){
 function rowsOf(src){
   src = String(src); const multi = (src.match(/\n/g) || []).length >= 2, rows = [];
   const spans = multi ? (() => { const o = []; let s = 0; for (const l of src.split("\n")){ o.push([s, s + l.length]); s += l.length + 1; } return o; })() : sentenceSpans(src);
-  for (const [a, b] of spans){ const t = src.slice(a, b); if (!t.trim()) continue;
+  // One line may hold several age bands ("6-12 years: 250 mg. 12 years and over: 500 mg", "1-5 years: 5 ml; 6-12
+  // years: 10 ml"): a figure belongs to the band in its own part, so a line is split at "; " / ". " and before a person
+  // or age that follows a figure.
+  const parts = [];
+  for (const [a, b] of spans){
+    const t = src.slice(a, b), cuts = [0], re = /;\s+|\.\s+(?=\S)/g; let m;
+    while ((m = re.exec(t))) cuts.push(m.index + m[0].length);
+    for (const p of t.matchAll(PERSON)) if (doseLikeSpans(t.slice(cuts.filter(c => c <= p.index).at(-1), p.index)).length) cuts.push(p.index);
+    const cs = [...new Set(cuts)].sort((x, y) => x - y);
+    cs.forEach((c, i) => parts.push([a + c, i + 1 < cs.length ? a + cs[i + 1] : b, a]));
+  }
+  for (const [a, b, line] of parts){ const t = src.slice(a, b); if (!t.trim()) continue;
     // the passage (up to a blank line) holds a table's notes ("All figures are based on one quart of water")
     const p0 = src.lastIndexOf("\n\n", a), p1 = src.indexOf("\n\n", b);
     const keys = new Set(doseLikeSpans(t).map(([x, y]) => doseKey(t.slice(x, y))));
     // the row's own heading: the lines just above it that hold no figure ("Children (under 12):")
     let head = ""; for (let i = rows.length - 1; i >= 0 && rows.length - i <= 2 && !rows[i].keys.size; i--) head = rows[i].t + "\n" + head;
-    rows.push({t, keys, own: head + t, ctx: src.slice(Math.max(0, a - 300), b), passage: src.slice(p0 < 0 ? 0 : p0, p1 < 0 ? src.length : p1)}); }
+    rows.push({t, keys, own: head + t, ctx: src.slice(Math.max(0, line - 300), b), passage: src.slice(p0 < 0 ? 0 : p0, p1 < 0 ? src.length : p1)}); }
   return rows;
 }
-const PERSON = /\b(?:adults?|child(?:ren)?|kids?|infants?|bab(?:y|ies)|toddlers?|teen(?:ager)?s?|elderly|pregnant|newborns?)\b|\b\d+(?:\.\d+)?\s*kg\b|\b\d+\s*-?\s*(?:years?|months?|weeks?)[\s-]*old\b|\baged\s+\d+/gi;   // an age needs "old" / "aged": "every 6 months" is not a person
+// People and ages a figure is for. An age is any "N years / months / weeks", also a band ("6 to 12 years", "under 6
+// months", "2-year-olds"): a figure for 6-12 years never stands for a baby. (Only where it is decided whether a
+// sentence is about a medicine at all are "every / for / after N months" left out: "rotate water every 6 months".)
+const PERSON = /\b(?:adults?|child(?:ren)?|kids?|infants?|bab(?:y|ies)|toddlers?|teen(?:ager)?s?|elderly|pregnant|newborns?)\b|\b\d+(?:\.\d+)?\s*kg\b|\b\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*-?\s*(?:years?|yrs?|months?|weeks?)(?:[\s-]*olds?)?(?![\w-])|\baged\s+\d+/gi;
 const INTAKE = /\b(?:take|takes|taking|swallow\w*|chew\w*|give|gives|giving|administer\w*)\b/i;
 // The volume of water and the strength a sentence gives a figure ("per quart", "5%", "4-6%").
 const VOLUME = /\b(?:quarts?|lit(?:re|er)s?|gallons?|canteens?|pints?)\b/gi, PERCENT = /\b\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?\s*(?:%|per ?cent)/gi;
 const volumes = t => new Set([...String(t).matchAll(VOLUME)].map(m => m[0].toLowerCase().replace(/s$/, "").replace("liter", "litre")));
 const percents = t => new Set([...String(t).matchAll(PERCENT)].map(m => m[0].toLowerCase().replace(/\s+/g, "").replace(/per ?cent/, "%")));
-const persons = t => new Set([...String(t).matchAll(PERSON)].map(m => m[0].toLowerCase().replace(/\s+/g, " ").replace(/^child$/, "children").replace(/^(adult|kid|infant|toddler|teen|teenager|newborn)$/, "$1s").replace(/^baby$/, "babies")));
+const personKey = w => { w = w.toLowerCase().replace(/[–]/g, "-").replace(/\s+/g, " ").trim();
+  const age = w.match(/^(\d+(?:\.\d+)?)(?:\s*(?:-|to)\s*(\d+(?:\.\d+)?))?\s*-?\s*(year|yr|month|week)/);
+  if (age) return `${age[1]}${age[2] ? "-" + age[2] : ""} ${age[3] === "yr" ? "year" : age[3]}`;
+  return w.replace(/^child$/, "children").replace(/^(adult|kid|infant|toddler|teen|teenager|newborn)$/, "$1s").replace(/^baby$/, "babies"); };
+const persons = t => new Set([...String(t).matchAll(PERSON)].map(m => personKey(m[0])));
+// People a sentence is about, for deciding whether it can be a dose: "every / for / after N months" is a time, not an age.
+const aboutPeople = t => [...String(t).matchAll(PERSON)].some(m => !(/^\d/.test(m[0]) && /\b(?:every|for|after|within|each|in|over|than)\s*$/i.test(String(t).slice(Math.max(0, m.index - 12), m.index))));
 // Is this clause's figures-set, said in this sentence about this drug context, one row of the shown sources?
 //  * every figure of the clause is in ONE row (so a frequency or a strength is never taken from another row);
 //  * the people the sentence names (adults, children, 15 kg...) are in that row or its own heading, so "Children: 500 mg"
@@ -245,21 +265,28 @@ export function guardMedicine(q, answer, prior = [], {chat = false, sources = []
   const medTalk = MED.test(said) || radiationIodine(said) || MED.test(text);
   // about a medicine (gets the medicine pointer when a figure is removed); an mg figure alone (water treatment's
   // "16 mg iodine tablets") is checked too, but its removal gets the short CHECK_SOURCE note instead
-  const medicinal = sen => medTalk || INTAKE.test(sen) || persons(sen).size > 0 || (MED_UNIT.test(sen) && !waterOnly(sen));
+  const medicinal = sen => medTalk || INTAKE.test(sen) || aboutPeople(sen) || (MED_UNIT.test(sen) && !waterOnly(sen));
   const doseContext = sen => medicinal(sen) || hasAlways(sen);
   // A bare repeat or "N at a time" (REPEAT) counts, with sources shown or not, only where the sentence can be a dose: a
   // medicine in the conversation, the answer or the sentence (inhaler and puffer included), an mg figure, or a medicine's
   // own unit outside water treatment. Not take / give or a person: "Give 2 breaths; repeat 5 times" is CPR.
-  const repeatContext = sen => medTalk || hasAlways(sen) || (MED_UNIT.test(sen) && !waterOnly(sen));
+  // (a rate per minute or second is never a dose: "press 100 to 120 times a minute"). The medicine must be in this
+  // sentence or the one before it, or the sentence is about taking or giving in a medicine conversation and not about
+  // breaths or compressions: CPR often follows a medicine ("took his heart medication and collapsed").
+  const CPR = /\b(?:breaths?|compressions?|press(?:es|ing)?|chest|cycles?|cpr)\b/i;
+  const repeatContext = (sen, prev) => MED.test(sen) || MED.test(prev) || hasAlways(sen) || (MED_UNIT.test(sen) && !waterOnly(sen)) ||
+    (medTalk && INTAKE.test(sen) && !CPR.test(sen));
   let medCut = false;
+  let prevSen = "";
   for (const [a, b] of sentenceSpans(text)){
     const sen = text.slice(a, b), drugs = medicinesIn(sen).size ? medicinesIn(sen) : medicinesIn(text.slice(0, a)).size ? medicinesIn(text.slice(0, a)) : convo;
+    const before = prevSen; prevSen = sen;
     if (!doseContext(sen)) continue;
     // a clause: up to , ; ( ) or " - " (so "for 1 quart add 5 drops, for 1 gallon add 1/4 teaspoon" is two rows); a
     // comma between digits is a thousands separator ("1,000 mg"), not a break
     const cl = []; { const re = /,(?!\d)|(?<!\d),|[;()]|\s-\s/g; let s0 = 0, m; while ((m = re.exec(sen))){ cl.push([s0, m.index]); s0 = m.index + m[0].length; } cl.push([s0, sen.length]); }
     for (const [c0, c1] of cl){
-      const spans = doseLikeSpans(sen.slice(c0, c1), {repeats: repeatContext(sen)}).map(([x, y]) => [a + c0 + x, a + c0 + y]);
+      const spans = doseLikeSpans(sen.slice(c0, c1), {repeats: repeatContext(sen, before)}).map(([x, y]) => [a + c0 + x, a + c0 + y]);
       if (!spans.length) continue;
       if (!grounded(spans.map(([x, y]) => doseKey(text.slice(x, y))), sen, drugs, rows)){ cut.push(...spans); if (medicinal(sen)) medCut = true; }
     }
@@ -267,7 +294,10 @@ export function guardMedicine(q, answer, prior = [], {chat = false, sources = []
   const doses = cut.map(([x, y]) => text.slice(x, y));
   for (const [x, y] of cut.slice().sort((p, q2) => q2[0] - p[0])) text = text.slice(0, x) + DOSE_REMOVED + text.slice(y);
   // the medicine pointer only when the text is about a medicine; an amount removed from anything else gets CHECK_SOURCE
-  const pointer = (medCut || MED.test(String(q)) || MED.test(text)) && !/1800\s?022\s?222/.test(text);
+  // ... or the question asks about using a medicine ("Can I give my toddler paracetamol?"); a medicine that is only part
+  // of the story ("took his heart medication and collapsed. How do I do CPR?") gets no pointer under a CPR answer
+  const asksUse = MED.test(String(q)) && /\b(?:give|giving|take|taking|use it|doses?|dosage|dosing|how (?:much|many|often)|can i|is it ok)\b/i.test(String(q));
+  const pointer = (medCut || asksUse || MED.test(text)) && !/1800\s?022\s?222/.test(text);
   if (pointer) text = text.replace(/\s*$/, "") + "\n\n" + (chat ? CHAT_REFUSAL : POINTER);
   else if (cut.length) text = text.replace(/\s*$/, "") + "\n\n" + CHECK_SOURCE;
   return {text, removed: cut.length, pointer, doses};

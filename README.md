@@ -223,17 +223,20 @@ older US manual differs. The passages used are linked under the answer. Other qu
     units, spoons, frequencies in digits or words, multipliers ("2 x 500 mg"), a count of a drug ("eight paracetamol"),
     "a gram", daily maxima and fractions of a tablet, wherever the text can be about a dose: the conversation or the
     answer names a medicine (inhalers and puffers too), or the sentence is about taking or giving, names a person,
-    holds an mg figure, or uses a medicine's own unit (tablets, capsules, puffs...) outside water treatment. Bare
-    repeats ("four times", "twice") and "two at a time" count only in a sentence that names a medicine, holds an mg
-    figure or a medicine's unit, so CPR rates ("100 to 120 times a minute", "repeat 5 times") and "strain the water
-    twice" stay.
+    holds an mg figure, or uses a medicine's own unit (tablets, capsules, puffs...) outside water treatment ("every 6
+    months" is a time, not an age). Bare repeats ("four times", "twice") and "two at a time" count only with a
+    medicine in that sentence or the one before, an mg figure or a medicine's unit, and a rate per minute or second
+    never counts, so CPR rates ("100 to 120 times a minute", "repeat 5 times"), also right after a medicine was
+    mentioned, and "strain the water twice" stay.
   - **What "holds it" means:** the same value however written ("four times daily" = "4 times a day", "1,000 mg" =
-    "1000 mg"), every figure of the clause in that one row, the person it names (adults, children, 15 kg; an age needs
-    "old" or "aged") in that row or its heading, the volume of water and strength in that passage, a dosing row (not a
+    "1000 mg"), every figure of the clause in that one row, the person or age band it names (adults, children, 15 kg,
+    "under 6 months", "6 to 12 years", "2-year-olds") in that row or its heading (a source line holding several bands,
+    "1-5 years: 5 ml; 6-12 years: 10 ml", counts as one row per band), the volume of water and strength in that passage, a dosing row (not a
     water-treatment row) for "take / give", and the same drug.
-  - **What the reader is told:** a removal from a text about a medicine adds the packet / pharmacist / Healthdirect
+  - **What the reader is told:** a removal from a text about a medicine, an answer that names a medicine, or a
+    question about using one ("Can I give my toddler paracetamol?") adds the packet / pharmacist / Healthdirect
     1800 022 222 / 000 pointer (in Chat also to Ask the Manuals). Any other removal adds only a short "check the
-    kit's manuals" note.
+    kit's manuals" note, and a CPR answer after "took his heart medication and collapsed" gets neither.
   - **Other amounts** (a recipe, bleach drops, an ORS recipe, "check circulation every 2 hours", "rotate for 3 days")
     are not medicine doses and never get the medicine pointer. In Chat they stay. On Ask the Manuals the amount guard
     (`exact.js`, and `dose.js` for water doses) checks them against the sources, as before.
