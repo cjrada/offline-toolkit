@@ -1,0 +1,103 @@
+name: llm-eval
+# The full live eval, model in the loop. MANUAL ONLY (workflow_dispatch): it never runs on a pull request or a push.
+# It builds just the parts of the small kit the AI needs (llamafile, the Qwen3 4B model, the manuals index from the
+# pinned PDFs), starts the model on the runner's CPU exactly as start.sh does (reasoning off), and asks every case in
+# tools/llm-eval-cases.json at temperature 0 with a fixed seed (--release), 3 runs per case by default. Expect a couple
+# of hours (up to ~5 h for 3 runs on a standard runner; choose 1 run for about a third of that).
+# The report, every answer (answers.jsonl, to label) and the release gate are in the run's artifact. How to label the
+# answers, create the baseline and read the gate: eval/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      repeat:
+        description: "Runs per case (3 for a release)"
+        type: choice
+        options: ["3", "2", "1"]
+        default: "3"
+      only:
+        description: "Only these case ids, comma-separated (empty: all cases)"
+        type: string
+        default: ""
+      ctx:
+        description: "Context size the model runs with (a laptop with 8 GB+ RAM gets 8192)"
+        type: choice
+        options: ["8192", "4096"]
+        default: "8192"
+permissions: {}
+concurrency:
+  group: llm-eval-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  eval:
+    name: "live eval · ${{ inputs.repeat }} run(s) per case · temperature 0, seed 42 · ctx ${{ inputs.ctx }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read  # nothing else: no secrets, no environment, no uploads beyond the run's own artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs
+        env:
+          REPEAT: ${{ inputs.repeat }}
+          ONLY: ${{ inputs.only }}
+          CTX: ${{ inputs.ctx }}
+        run: |
+          case "$REPEAT" in 1|2|3) ;; *) echo "::error::repeat must be 1, 2 or 3"; exit 1 ;; esac
+          case "$CTX" in 4096|8192) ;; *) echo "::error::ctx must be 4096 or 8192"; exit 1 ;; esac
+          case "$ONLY" in *[!a-z0-9,-]*) echo "::error::only: case ids are [a-z0-9-], comma-separated"; exit 1 ;; esac
+          echo "WORK=$RUNNER_TEMP/eval-work" >> "$GITHUB_ENV"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes --only-binary :all: -r tools/requirements-build.txt
+
+      - name: Build the AI parts of the small kit (llamafile, model, manuals index)
+        # Every small-tier item the eval does not need is skipped, so nothing else is downloaded. All pinned (--frozen).
+        run: |
+          skip=$(python3 -c 'import json; m = json.load(open("tools/kit-manifest.json")); keep = {"llamafile", "model-qwen3-4b", "zim-water", "zim-medicine"}
+          print(" ".join("--skip " + i["id"] for i in m["items"] if i["tier"] == "small" and i["id"] not in keep and not i["id"].startswith("pdf-")))')
+          # shellcheck disable=SC2086
+          "$RUNNER_TEMP/venv/bin/python" tools/build_kit.py --tier small --frozen $skip --out "$WORK/kit" --cache "$WORK/cache"
+          rm -rf "$WORK/cache"
+          ls -la "$WORK/kit/models" "$WORK/kit/www/docs"
+
+      - name: Start the model (CPU, as start.sh with GPU=disable)
+        env:
+          CTX: ${{ inputs.ctx }}
+        run: |
+          sh "$WORK/kit/bin/llamafile.exe" --server -m "$WORK/kit/models/qwen3-4b-instruct-2507-q4_k_m.gguf" \
+            --host 127.0.0.1 --port 8080 -c "$CTX" --reasoning off --gpu disable >"$WORK/llamafile.log" 2>&1 &
+          echo "started llamafile (pid $!)"
+
+      - name: Run the eval (temperature 0, seed 42) and the release gate
+        env:
+          REPEAT: ${{ inputs.repeat }}
+          ONLY: ${{ inputs.only }}
+          CTX: ${{ inputs.ctx }}
+        # --min-pass 0: individual failing answers do not fail the job; the release gate does (eval/README.md).
+        # --gate eval/baseline.json: without a baseline yet, only "no model-written figure reaches the reader" is gated.
+        run: |
+          node tools/llm_eval.mjs --release --repeat "$REPEAT" ${ONLY:+--only "$ONLY"} --ctx "$CTX" \
+            --index "$WORK/kit/www/docs/index.js" --wait 1800 --timeout 900 --no-save --min-pass 0 \
+            --gate eval/baseline.json --out "$WORK/eval"
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f "$WORK/eval/report.md" ]; then sed '/^## Failing and needs-review answers/,$d' "$WORK/eval/report.md" >> "$GITHUB_STEP_SUMMARY"
+          else echo "No report: see the step logs and llamafile.log in the artifact." >> "$GITHUB_STEP_SUMMARY"; fi
+          cp "$WORK/llamafile.log" "$WORK/eval/" 2>/dev/null || true
+
+      - name: Save the report and every answer (artifact)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: llm-eval-${{ github.run_id }}
+          path: ${{ env.WORK }}/eval
+          if-no-files-found: warn
+          retention-days: 90
