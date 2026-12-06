@@ -1,0 +1,17 @@
+# Kit note: Water purification tablets and iodine
+Written: 6 December 2026, for this kit. Status: needs-review - a draft for Chris to check against the cited
+sources before it is treated as final. Revisit only when the first aid guidance it cites changes.
+Sources: FM 21-76 US Army Survival Manual, chapter 6 (water); USMC Wilderness Medicine Course student handbook, page 152 (both in this kit's manuals).
+NOT MEDICAL ADVICE. A memory aid written for this kit, not training. In an emergency call 000.
+
+## Water purification tablets and iodine
+Purification tablets (chlorine or iodine): follow the directions on the packet exactly. Doses and waiting
+times differ between products, and cloudy or cold water needs more or longer.
+2% tincture of iodine (FM 21-76): 5 drops per canteen (about 1 litre / 1 quart) of clear water, 10 drops if
+the water is cloudy or cold; let it stand 30 minutes before drinking.
+USMC Wilderness Medicine table, per quart (about 1 litre) of water:
+ IODINE TABLETS          CLEAR 1 tablet       CLOUDY 2 tablets     COLD 2 tablets       wait 25 min
+ 2% IODINE SOLUTION      CLEAR 5 drops/30 min CLOUDY 10 drops/30 min COLD 8 drops/60 min
+Iodine-treated water is not for long-term use, and not for people who are pregnant or have thyroid problems:
+boil the water or use chlorine (bleach or chlorine tablets) instead.
+Source: FM 21-76, chapter 6; USMC Wilderness Medicine Course, page 152. Kit note, 6 Dec 2026, awaiting review.

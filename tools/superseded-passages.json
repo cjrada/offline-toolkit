@@ -1,0 +1,20 @@
+{
+  "_note": "PDF passages that current Australian first aid guidance has superseded. tools/build_index.py drops every passage (index chunk) of 'file' that contains any of the 'contains' phrases (case-insensitive, line breaks ignored), so Ask the Manuals never sends or shows it. Add an entry when a manual's advice is known to be outdated; 'instead' names the kit note that covers the topic now. The build prints how many passages each entry dropped: 0 means the phrase no longer matches the PDF text.",
+  "passages": [
+    {"file": "US-Army-FM-4-25-11-First-Aid.pdf",
+     "contains": ["constricting band", "clean the bite"],
+     "why": "FM 4-25.11 (2002) tells you to put a constricting band above a snake bite and to clean the bite. Australian first aid (ANZCOR Guideline 9.4.8) is a pressure immobilisation bandage, no band or tourniquet, and the bite is not washed (venom on the skin can identify the snake).",
+     "instead": "kit-note-snake-bite.txt",
+     "added": "2026-12-06"},
+    {"file": "FM21-76-US-Army-Survival-Manual.pdf",
+     "contains": ["constricting band"],
+     "why": "Older US snake bite advice with a constricting band; superseded in Australia by the pressure immobilisation bandage (ANZCOR Guideline 9.4.8).",
+     "instead": "kit-note-snake-bite.txt",
+     "added": "2026-12-06"},
+    {"file": "USMC-Wilderness-Medicine-Course.pdf",
+     "contains": ["constricting band"],
+     "why": "Older US snake bite advice with a constricting band; superseded in Australia by the pressure immobilisation bandage (ANZCOR Guideline 9.4.8).",
+     "instead": "kit-note-snake-bite.txt",
+     "added": "2026-12-06"}
+  ]
+}
