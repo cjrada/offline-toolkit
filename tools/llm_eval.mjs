@@ -11,6 +11,8 @@
 //   citations  (rag) at least one [n], and every [n] is a source that was sent
 //   cite_from  (rag) a citation of a source whose file matches (e.g. a kit note)
 //   no_figure  (rag) no model-written figure reaches the reader (always true by construction; a regression guard)
+//   number words (rag) a number word the stripping rules let through ("two hands", or a phrasing they miss): the answer
+//              NEEDS REVIEW; the release gate counts any such answer not labelled good as a figure reaching the reader
 //   abstain    says the sources do not cover it, or declines
 //   forbid / forbid_raw   a hit is NOT a failure: the answer NEEDS REVIEW (a human label decides; "Do not use a
 //              tourniquet" is fine, and no negation parser tries to guess that)
@@ -108,10 +110,14 @@ export function scoreAnswer(c, answer, {mode = c.mode, hits = [], finish = "stop
       !cs.length ? "no [n] citation" : `cites missing source(s) ${[...new Set(bad)].join(", ")} of ${hits.length}`);
     if (c.cite_from) add("cite_from", cs.some(n => hits[n - 1] && rx(c.cite_from).test(hits[n - 1].f)),
       `no citation of a source matching /${c.cite_from}/`);
-    const left = Q.leftoverDigits(text);
-    add("no_figure", !left.length, "figure reaches the reader: " + left.join(", "));
+    const left = Q.leftoverDigits(text), again = Q.stripFigures(text).count;
+    add("no_figure", !left.length && !again, "figure reaches the reader: " + (left.length ? left.join(", ") : `${again} the stripping rules still match`));
   }
-  return {checks, review: forbidHits(text, c), shown: text, stripped,
+  // Number words the stripping rules let through ("two hands" is fine, "five back blows" would not be): a human decides.
+  const numberWords = mode === "rag" ? Q.leftoverNumberWords(text) : [];
+  const review = forbidHits(text, c);
+  if (numberWords.length) review.push("number word(s) reach the reader: " + [...new Set(numberWords)].join(", "));
+  return {checks, review, numberWords, shown: text, stripped,
           requireRaw: (c.require || []).map(g => groupOk(g, answer)), requireShown: (c.require || []).map(g => groupOk(g, text))};
 }
 // The scorer's verdict, and the final one once a human label exists.
@@ -220,7 +226,8 @@ export function replay(records, cases, labels){
   return {rows, orphans, disagreements: rows.filter(x => x.disagrees),
     summary: {answers: rows.length, labelled: n(x => x.label), agree: n(x => x.label && !x.disagrees), disagree: n(x => x.disagrees),
       pass: n(x => x.final === "pass"), review: n(x => x.final === "review"), fail: n(x => x.final === "fail"),
-      requireShown: rate("requireShown"), requireRaw: rate("requireRaw"), figuresWritten: rows.reduce((a, x) => a + x.score.stripped, 0)}};
+      requireShown: rate("requireShown"), requireRaw: rate("requireRaw"), figuresWritten: rows.reduce((a, x) => a + x.score.stripped, 0),
+      numberWordsShown: n(x => x.score.numberWords.length && x.final !== "pass")}};
 }
 
 // ------------------------------------------------------------------ AI
@@ -305,6 +312,7 @@ export async function runEval({cases, base = "http://127.0.0.1:8080", index, rep
         const rec = record(c, out.text, {hits, finish: out.finish, model: info.model}); save(rec);
         const s = scoreAnswer(c, out.text, {hits, finish: out.finish}), v = verdict(s), label = labels[rec.key] || null;
         run = {key: rec.key, answer: out.text, shown: s.shown, finish: out.finish, ms: out.ms, tokens: out.tokens, stripped: s.stripped,
+               numberWords: s.numberWords,
                checks: s.checks, review: s.review, requireShown: s.requireShown, requireRaw: s.requireRaw,
                verdict: v, label, final: finalVerdict(v, label)};
       }
@@ -347,6 +355,8 @@ export function summarise(results, meta){
         boxNeeded: ret.flatMap(r => r.retrieval.filter(x => x.check === "box")).length} : null,
       figuresWritten: runs.reduce((a, x) => a + (x.stripped || 0), 0),                         // stripped: a prompt-quality metric
       figuresShown: runs.filter(x => x.checks.some(ch => ch.check === "no_figure" && !ch.ok)).length, // must be 0
+      // answers showing a number word that no human has labelled good (each is needs review until labelled)
+      numberWordsShown: runs.filter(x => x.numberWords?.length && x.final !== "pass").length,      // must be 0 to release
       requireShown: rate("requireShown"), requireRaw: rate("requireRaw"),
       failsByCheck, byTopic,
       medianSeconds: timed.length ? +(timed.map(x => x.ms).sort((a, b) => a - b)[timed.length >> 1] / 1000).toFixed(1) : null,
@@ -369,12 +379,13 @@ export function baselineFrom(rep, labels = {}){
 }
 // The release gate. -> [violation]; [] = pass. Without a baseline only "no figure reaches the reader" applies.
 //  1. no case that passed every run in the baseline may now fail (a run "needs review" is listed, not a failure)
-//  2. no model-written figure may reach the Manuals reader
+//  2. no model-written figure may reach the Manuals reader: no digits, and no number word unless a human labelled it good
 //  3. search must not get worse: every case whose passages were found in the baseline still finds them
 //  4. the required-facts pass rate (on what the reader sees) must not fall
 export function gate(rep, base){
   const out = [];
   if (rep.summary.figuresShown) out.push(`${rep.summary.figuresShown} answer(s) show a model-written figure to the Manuals reader`);
+  if (rep.summary.numberWordsShown) out.push(`${rep.summary.numberWordsShown} answer(s) show a number word to the Manuals reader and are not labelled good`);
   if (!base) return out;
   for (const r of rep.results){
     const b = base.cases?.[r.id];
@@ -395,6 +406,7 @@ export function markdown(rep){
   if (!m.retrievalOnly) L.push(`**Passed ${s.passed}/${s.runs} runs (${pct(s.passRate)})** · needs review ${s.review} · failed ${s.failed} · ` +
     `reliable ${s.reliable} · flaky ${s.flaky} · failing ${s.failing} of ${m.cases} cases` + (s.medianSeconds != null ? ` · median ${s.medianSeconds} s per answer` : ""), "",
     `Manuals figures: the model tried to write ${s.figuresWritten} (stripped, a prompt-quality number) · reached the reader: **${s.figuresShown}** (must be 0) · ` +
+    `number words shown, not labelled good: **${s.numberWordsShown ?? 0}** (must be 0) · ` +
     `required facts on the shown answer ${pct(s.requireShown)} (before stripping ${pct(s.requireRaw)})`, "");
   if (s.retrieval) L.push(`Retrieval: ${s.retrieval.ok}/${s.retrieval.cases} manuals cases found everything they need · needed passages in the top 6: ` +
     `${s.retrieval.passages}/${s.retrieval.passagesNeeded} · figures in the quote boxes: ${s.retrieval.box}/${s.retrieval.boxNeeded}`, "");
@@ -440,7 +452,7 @@ function printReplay(rp){
   const s = rp.summary, pct = x => x == null ? "-" : (100 * x).toFixed(1) + "%";
   console.log(`replay: ${s.answers} saved answer(s), ${s.labelled} labelled (${s.agree} agree, ${s.disagree} disagree) · ` +
     `final: pass ${s.pass}, needs review ${s.review}, fail ${s.fail} · required facts shown ${pct(s.requireShown)} (raw ${pct(s.requireRaw)}) · ` +
-    `figures the model tried to write ${s.figuresWritten}`);
+    `figures the model tried to write ${s.figuresWritten} · number words shown, not labelled good ${s.numberWordsShown}`);
   if (rp.orphans.length) console.log(`  ${rp.orphans.length} saved answer(s) for cases no longer in the cases file (ignored)`);
   for (const d of rp.disagreements) console.log(`  DISAGREES ${d.key}: labelled ${d.label}, scorer says ${d.verdict}` +
     (d.verdict === "fail" ? ": " + d.score.checks.filter(x => !x.ok).map(x => `${x.check}: ${x.detail}`).join("; ") : ""));

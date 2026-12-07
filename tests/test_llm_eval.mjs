@@ -95,6 +95,12 @@ await test("Manuals answers are scored as the reader sees them: figures stripped
   const ses = byId("rag-ses"), hs = hitsFor(ses.question), ss = E.scoreAnswer(ses, "Call the SES on 132 500 [1]. In a life-threatening emergency call 000 [1].", {hits: hs});
   assert.match(ss.shown, /SES on \[see source\] \[1\]\. .* call 000/); assert.deepEqual(failing(ss), []);
   assert.deepEqual(failing(E.scoreAnswer(byId("rag-poisons-number"), "Call the Poisons Information Centre on 13 11 26 [1].", {hits: hitsFor("poisons")})), []);
+  // a number word the rules let through is needs review (a human decides), never a silent pass
+  const sn = byId("rag-snake-bite"), hn = hitsFor(sn.question);
+  const nw = E.scoreAnswer(sn, "Apply a pressure immobilisation bandage with two hands and call 000 [1].", {hits: hn});
+  assert.deepEqual(nw.numberWords, ["two"]); assert.equal(E.verdict(nw), "review"); assert.match(nw.review.join(), /number word\(s\) reach the reader: two/);
+  const choke = E.scoreAnswer(sn, "Apply a pressure immobilisation bandage; give five back blows; call 000 [1].", {hits: hn});
+  assert.deepEqual(choke.numberWords, [], "five back blows is stripped"); assert.match(choke.shown, /give \[see source\] back blows/);
   // chat answers are not stripped
   assert.equal(E.scoreAnswer(byId("chat-burn"), "Cool it for 20 minutes under running water.").shown, "Cool it for 20 minutes under running water.");
 });
@@ -236,6 +242,8 @@ await test("release gate: baseline from a labelled run; no regressions, no figur
   for (const m of [/figure to the Manuals reader/, /a: passed every run in the baseline, now fails/, /a: search no longer finds/, /required facts: 80\.0% of groups now, 90\.0% in the baseline/])
     assert.match(g, m);
   assert.deepEqual(E.gate(worse, null), ["1 answer(s) show a model-written figure to the Manuals reader"], "without a baseline only the figure rule");
+  const words = rep([{id: "a", mode: "rag", runs: [{...run("review"), numberWords: ["five"]}], retrieval: [], retrievalOk: true}], {numberWordsShown: 1});
+  assert.deepEqual(E.gate(words, null), ["1 answer(s) show a number word to the Manuals reader and are not labelled good"], "number words gate too");
   assert.deepEqual(E.RELEASE, {temperature: 0, seed: 42, repeat: 3});
 });
 

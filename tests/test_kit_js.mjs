@@ -280,6 +280,11 @@ await test("strip: every figure, in digits or words, becomes [see source] (with 
     ["10GTTS/30 MIN; 1/2 gallon/2 quarts/2 liters 10 drops; 1½ tsp; ½ cup; 30:2; 1,000 litres; 70°C; 70 °C",
      "[see source]; [see source]; [see source]; [see source]; [see source]; [see source]; [see source]; [see source]", null],
     ["Step 2, then 112 or 132 500.", "Step [see source], then [see source].", null],
+    // a word between the number and its noun, and a rate with "per" (PR 19 review)
+    ["Give up to five back blows, then five chest thrusts [1].", "Give up to [see source] back blows, then [see source] chest thrusts [1].", 2],
+    ["Give two rescue breaths after every thirty compressions.", "Give [see source] rescue breaths after every [see source] compressions.", 2],
+    ["Push one hundred to one hundred and twenty per minute [1].", "Push [see source] [1].", 1],
+    ["Add ten clean drops; take two a day; wait three more full minutes.", "Add [see source]; take [see source]; wait [see source].", 3],
   ];
   for (const [inp, out, n] of cases){ const r = QT.stripFigures(inp); assert.equal(r.text, out, inp); if (n != null) assert.equal(r.count, n, inp); }
   for (const a of FIGURE_ANSWERS) assert.deepEqual(QT.leftoverDigits(QT.stripFigures(a).text), [], a);
@@ -293,6 +298,11 @@ await test("strip: only 000, 13 11 26, 1800 022 222, [n] citations and list numb
   assert.deepEqual(QT.stripFigures(words), {text: words, count: 0});
   assert.deepEqual(QT.leftoverDigits(QT.stripFigures("Call 1000, 0000 or 13 11 27").text), [], "only the exact numbers stay");
   assert.equal(QT.stripFigures("1,000 litres").text, "[see source]", "000 inside a number is not kept");
+  const plain = "Use two hands, then one person holds the limb; two of the people help.";
+  assert.deepEqual(QT.stripFigures(plain), {text: plain, count: 0}, "a number word is not a figure without its noun");
+  assert.deepEqual(QT.leftoverNumberWords(plain), ["two", "two"], "but the eval's wider net still sees it (needs review)");
+  assert.deepEqual(QT.leftoverNumberWords("no one; one person; once"), []);
+  for (const a of FIGURE_ANSWERS) assert.deepEqual(QT.stripFigures(QT.stripFigures(a).text).count, 0, "stripping twice finds nothing");
 });
 await test("rendering: no figure appears outside a quote box on the Manuals page", () => {
   for (const q of [Q, QB, "How do I treat a snake bite?", "How long should I boil water?"]) for (const a of FIGURE_ANSWERS){

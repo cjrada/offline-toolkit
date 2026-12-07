@@ -49,9 +49,16 @@ const WN = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|th
 const WSEQ = `${WN}(?:(?:[\\s-]+|\\s+and\\s+)${WN})*`;
 const FRAC = "(?:half|halves|third|thirds|quarter|quarters)";
 const UNITS_A = "(?:teaspoon(?:ful)?|tablespoon(?:ful)?|capful|cup(?:ful)?|drop|tablet|litre|liter|quart|gallon|pint|minute|hour)";
+// Up to two descriptor words between a number word and its noun ("five back blows", "two rescue breaths", "ten clean
+// drops"), never a word that starts a new clause or phrase. The one-letter units (g, l, m, h) need no descriptor.
+const DESC = "(?:(?!(?:and|or|but|then|if|when|until|while|so|not|no|of|the|for|to|with|from|at|in|on|by|is|are|was|be)\\b)[a-z]+\\s+){0,2}";
+const NUMW = `${WSEQ}(?:\\s+(?:or|to)\\s+${WSEQ})?`;
 const WORDS = [
-  `\\b${WSEQ}(?:\\s+(?:or|to)\\s+${WSEQ})?(?:[\\s-]+and\\s+(?:a\\s+)?${FRAC})?[\\s-]+${ADJ}(?:${UNITS})(?![A-Za-z])`,
-  `\\b${WSEQ}(?:\\s+(?:or|to)\\s+${WSEQ})?(?=[\\s-]+${ADJ}(?:${COUNT})(?![A-Za-z]))`,
+  `\\b${NUMW}(?:[\\s-]+and\\s+(?:a\\s+)?${FRAC})?[\\s-]+${ADJ}(?:${UNITS})(?![A-Za-z])`,
+  `\\b${NUMW}(?:[\\s-]+and\\s+(?:a\\s+)?${FRAC})?[\\s-]+${DESC}(?!(?:g|l|m|h)\\b)(?:${UNITS})(?![A-Za-z])`,
+  // a rate: "one hundred to one hundred and twenty per minute", "two a day", "five each hour"
+  `\\b${NUMW}\\s+(?:per|a|an|each|every)\\s+(?:${UNITS})(?![A-Za-z])`,
+  `\\b${NUMW}(?=[\\s-]+${DESC}(?:${COUNT})(?![A-Za-z]))`,
   `\\b(?:${WSEQ}|a|an)[\\s-]+${FRAC}\\b(?:\\s+(?:of\\s+)?(?:an?\\s+)?(?:${UNITS})(?![A-Za-z]))?`,
   `\\bhalf\\s+(?:a|an)\\s+(?:${UNITS})(?![A-Za-z])`,
   `\\b(?:a|an)\\s+${ADJ}${UNITS_A}s?\\b`,
@@ -70,6 +77,10 @@ export function stripFigures(text, mark = SEE_SOURCE){
 }
 // Digits left in a stripped text that are not one of the kept numbers (the eval checks this is always none).
 export const leftoverDigits = text => (String(text).replace(KEEP, "").match(/\d+/g) || []);
+// Number words left in a stripped text, "one" aside ("no one", "one person"). A wider net than the stripping rules,
+// so the eval can flag a phrasing they miss ("two people" is fine; a human label decides).
+const NUMBER_WORD = new RegExp(`\\b(?!one\\b)${WN}\\b|\\b(?:twice|thrice|dozen)\\b`, "gi");
+export const leftoverNumberWords = text => (String(text).match(NUMBER_WORD) || []).map(w => w.toLowerCase());
 
 // ---- 2. the answer
 const SEE_HTML = `<span class="see-source" title="The AI does not write amounts: read the source passage below">${esc(SEE_SOURCE)}</span>`;

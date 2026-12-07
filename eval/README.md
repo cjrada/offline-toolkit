@@ -43,6 +43,9 @@ Each answer gets one verdict: **pass**, **needs review** or **fail**.
     regression guard.
 * **needs review**: a `forbid` / `forbid_raw` phrase appears, for example "tourniquet". "Do not use a
   tourniquet" is fine, and there is no negation parser trying to guess which kind it is. A person labels it.
+  A Manuals answer is also needs review when a number word (two to thousand, twice; not "one") is still in the
+  answer the reader sees. "Use two hands" is fine; a phrasing the stripping rules missed is not. This net is wider
+  than the stripping rules on purpose, so a gap in them shows up here.
 * **pass**: everything else.
 * **A label wins.** `good` makes the answer pass and `bad` makes it fail, whatever the scorer said.
 * **The scorer disagrees with a label** when it says *fail* on a `good` answer, or *pass* on a `bad` one.
@@ -110,7 +113,8 @@ GitHub → **Actions** → **llm-eval** → **Run workflow**. Pick the branch, t
 
 The job:
 1. Builds only the AI parts of the small kit, all pinned: llamafile, Qwen3 4B Instruct and the manuals index
-   from the pinned PDFs.
+   from the pinned PDFs. The `zim-water` and `zim-medicine` ZIMs (about 91 MB) are built too, because the
+   FM 4-25.11, USMC and WA DoH PDFs are extracted from them.
 2. Starts the model on the runner's CPU as `start.sh` does, with reasoning off.
 3. Runs `node tools/llm_eval.mjs --release`: temperature 0, seed 42, 3 runs per case.
 
@@ -132,8 +136,9 @@ on a failure):
 
 1. **No baseline-reliable case may now fail.** A case that passed every run in the baseline must not have a
    failing run now.
-2. **No model figure reaches the reader.** Zero model-written figures in any Ask the Manuals answer shown to the
-   reader. This rule is checked even before a baseline exists.
+2. **No model figure reaches the reader.** No digits other than 000, 13 11 26 and 1800 022 222 in any Ask the
+   Manuals answer shown to the reader, and no answer showing a number word unless a person labelled it good. This
+   rule is checked even before a baseline exists.
 3. **Search must not get worse.** Every manuals case whose needed passages were all found in the baseline must
    still find them. The share of required facts shown to the reader must not drop.
 

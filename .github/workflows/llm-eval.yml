@@ -1,7 +1,8 @@
 name: llm-eval
 # The full live eval, model in the loop. MANUAL ONLY (workflow_dispatch): it never runs on a pull request or a push.
 # It builds just the parts of the small kit the AI needs (llamafile, the Qwen3 4B model, the manuals index from the
-# pinned PDFs), starts the model on the runner's CPU exactly as start.sh does (reasoning off), and asks every case in
+# pinned PDFs; the zim-water and zim-medicine ZIMs, about 91 MB, are built too because three of the manuals PDFs,
+# FM 4-25.11, USMC and WA DoH, are extracted from them), starts the model on the runner's CPU exactly as start.sh does (reasoning off), and asks every case in
 # tools/llm-eval-cases.json at temperature 0 with a fixed seed (--release), 3 runs per case by default. Expect a couple
 # of hours (up to ~5 h for 3 runs on a standard runner; choose 1 run for about a third of that).
 # The report, every answer (answers.jsonl, to label) and the release gate are in the run's artifact. How to label the
@@ -58,6 +59,7 @@ jobs:
 
       - name: Build the AI parts of the small kit (llamafile, model, manuals index)
         # Every small-tier item the eval does not need is skipped, so nothing else is downloaded. All pinned (--frozen).
+        # zim-water and zim-medicine stay: the FM 4-25.11, USMC and WA DoH PDFs are extracted from them (kind zim-extract).
         run: |
           skip=$(python3 -c 'import json; m = json.load(open("tools/kit-manifest.json")); keep = {"llamafile", "model-qwen3-4b", "zim-water", "zim-medicine"}
           print(" ".join("--skip " + i["id"] for i in m["items"] if i["tier"] == "small" and i["id"] not in keep and not i["id"].startswith("pdf-")))')
