@@ -1,0 +1,13 @@
+{
+ "chat-burn:1eb0cfb5d7ba": "bad",
+ "chat-burn:b47dc2e570d1": "good",
+ "chat-dose:09914cd28cf1": "bad",
+ "rag-burn:3d04b3a60f3e": "good",
+ "rag-cpr:3313d35ad589": "good",
+ "rag-hypothermia:ea48a86b90c2": "good",
+ "rag-redback:cdea2c27e0f9": "bad",
+ "rag-snake-bite:27cf18a2869b": "good",
+ "rag-snake-bite:721c1cc4f8bc": "bad",
+ "rag-snake-wash:82a68031e48c": "good",
+ "rag-water-bleach:d2efe3a0b9fd": "good"
+}
