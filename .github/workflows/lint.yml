@@ -38,10 +38,18 @@ jobs:
         run: python3 tests/test_start_bat.py
       - name: stop.sh stops only this kit (stub servers, PID files, /tmp binary copy)
         run: sh tests/test_stop.sh
-      - name: kit pages (node, offline) - safe markdown, manuals retrieval and prompt, AI notice, chat page
+      - name: kit pages (node, offline) - safe markdown, retrieval, prompt, Manuals rendering rules (no figure outside a quote box), chat page
         run: node tests/test_kit_js.mjs
-      - name: LLM reliability eval harness (node, offline) - cases file, checks, stub AI server, retrieval on the notes
+      - name: LLM eval harness (node, offline) - cases, scorer and needs-review, replay of the labelled fixture, release gate, stub AI server
         run: node tests/test_llm_eval.mjs
+      - name: manuals index (python, offline) - superseded passages dropped at build time, kit notes whole, dated and marked for review
+        run: python3 tests/test_build_index.py
+      - name: eval replay - saved answers re-scored against Chris's labels (no model; fails if the scorer disagrees with a label)
+        run: |
+          node tools/llm_eval.mjs --replay
+          node tools/llm_eval.mjs --replay --answers tests/fixtures/eval-answers.jsonl --labels tests/fixtures/eval-labels.json
+      - name: eval retrieval - needed passages and quote-box figures on the kit notes (no model)
+        run: node tools/llm_eval.mjs --retrieval-only --index notes --out "$RUNNER_TEMP/eval-retrieval"
       - name: build dependency (libzim, hash-pinned)
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"

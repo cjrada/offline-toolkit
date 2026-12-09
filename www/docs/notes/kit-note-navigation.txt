@@ -1,0 +1,16 @@
+# Kit note: Finding north without a compass (southern hemisphere)
+Written: 6 December 2026, for this kit. Status: needs-review - a draft for Chris to check against the cited
+sources before it is treated as final. Revisit only when the first aid guidance it cites changes.
+Sources: FM 21-76 US Army Survival Manual, chapter 18 (field-expedient direction finding), in this kit's manuals.
+NOT MEDICAL ADVICE. A memory aid written for this kit, not training. In an emergency call 000.
+
+## Finding north without a compass (southern hemisphere)
+The sun rises roughly in the east and sets roughly in the west. In Australia the sun is due north at midday.
+Shadow-tip method (works anywhere): push a stick upright into flat ground and mark the tip of its shadow with
+a stone. Wait 10 to 15 minutes and mark the new shadow tip. A line from the first mark to the second runs
+roughly west to east. Stand with the first mark on your left and the second on your right: you face north.
+Watch method (southern hemisphere): point the watch's 12 o'clock mark at the sun. Halfway between 12 and the
+hour hand is north. (In daylight saving time, use the hour hand as if it were one hour earlier.)
+At night, the Southern Cross: extend the long axis of the cross about four and a half to five times its length
+toward the horizon; the point below it on the horizon is roughly south.
+Source: FM 21-76, chapter 18. Kit note, 6 Dec 2026, awaiting review.

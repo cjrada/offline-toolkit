@@ -1,0 +1,16 @@
+# Kit note: Signalling for rescue
+Written: 6 December 2026, for this kit. Status: needs-review - a draft for Chris to check against the cited
+sources before it is treated as final. Revisit only when the first aid guidance it cites changes.
+Sources: FM 21-76 US Army Survival Manual, chapter 19 (signalling techniques), in this kit's manuals; Australian Maritime Safety Authority (AMSA) guidance on distress beacons.
+NOT MEDICAL ADVICE. A memory aid written for this kit, not training. In an emergency call 000.
+
+## Signalling for rescue
+If you have any phone signal, call 000 (112 also works from a mobile with no coverage on its own network).
+Stay where you are if people know your plans, and stay with your vehicle: it is easier to find than a person.
+Distress beacon (PLB or EPIRB): if you are in grave and imminent danger, switch it on and leave it on; it
+alerts the rescue centre (AMSA) with your position.
+Three of anything is a distress signal: three fires in a triangle, three whistle blasts, three flashes.
+By day make smoke (green leaves on a fire give white smoke); at night keep a fire going. Flash a signal mirror
+or anything shiny at aircraft and boats. In open ground, make large shapes that contrast with the ground
+(SOS, or a large V meaning "need help").
+Source: FM 21-76, chapter 19; AMSA. Kit note, 6 Dec 2026, awaiting review.
