@@ -1,9 +1,9 @@
 // Offline RAG: BM25 keyword retrieval in the browser (retrieve.js) + local LLM (llamafile, OpenAI-compatible API).
 // Answers are rendered with md.js: escaped first, then a small markdown subset; [n] links to source n.
-// For a question about amounts, exact.js shows the source passages that hold them word for word (escaped), the
-// model is told not to write figures, and any figure it writes that is not in those passages is removed.
-import {createIndex, search, buildMessages, sourceBudget, ANSWER_TOKENS, tidyAnswer} from "./retrieve.js";
-import {extractExact, renderExact, renderAnswer, allowedText} from "./exact.js";
+// Amounts by construction (quote.js): every figure the model writes becomes [see source], and every source sent
+// to the model is shown under the answer as a quote box, the whole passage word for word with its link.
+import {createIndex, search, buildMessages, sourceBudget, ANSWER_TOKENS} from "./retrieve.js";
+import {renderAnswer, renderSources, NOT_COVERED, EMPTY} from "./quote.js";
 import {esc} from "../md.js";
 import {aiContext} from "../ai-status.js";
 const LLM = `${location.protocol}//${location.hostname}:8080/v1/chat/completions`;
@@ -53,24 +53,23 @@ $("f").onsubmit = async e => {
   // Sources sized to the context the AI runs with now (/props, else models.json, else 4096), so the prompt fits.
   const ctx = await aiContext(`${location.protocol}//${location.hostname}`);
   const hits = search(ix, q, {maxChars: sourceBudget(ctx, q)});
-  $("srcH").hidden = false;
-  $("sources").innerHTML = hits.map(c => `<li><a href="${esc(srcLink(c))}" target="_blank" rel="noopener">${esc(docs[c.f]||c.f)}, ${esc(where(c))}</a><div class="snip">${esc(c.t.slice(0,300))}…</div></li>`).join("") || "<li>No matching passages.</li>";
-  const exact = extractExact(ix, q, hits), title = c => docs[c.f]||c.f;
-  $("exact").innerHTML = renderExact(exact, title, where, srcLink); $("exact").hidden = !exact.length;
-  if ($("searchOnly").checked || !hits.length){ $("answer").textContent = hits.length ? "" : "Nothing in the manuals matched. Try other words, or search the Library (Kiwix)."; return; }
-  const messages = buildMessages(q, hits, title, where, exact), allowed = allowedText(exact, hits);
+  $("srcH").hidden = !hits.length;
+  const title = c => docs[c.f]||c.f, cite = n => hits[n-1] ? srcLink(hits[n-1]) : null;
+  $("sources").innerHTML = renderSources(hits, title, where, srcLink);
+  if ($("searchOnly").checked || !hits.length){ $("answer").textContent = hits.length ? "" : NOT_COVERED; return; }
+  const messages = buildMessages(q, hits, title, where);
   const out = $("answer"); out.textContent = "Thinking… (first answer on a slow laptop can take a minute)";
   try {
     out.classList.add("md");
     const r = await fetch(LLM, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({messages, stream:true, temperature:0.1, max_tokens:ANSWER_TOKENS})});
     if (!r.ok) throw new Error(r.status === 503 ? "the model is still loading" : "HTTP " + r.status);
-    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "", txt = "";
+    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "", txt = "", finish = "";
     for(;;){ const {done,value} = await rd.read(); if(done) break; buf += dec.decode(value,{stream:true});
       let i; while((i = buf.indexOf("\n")) >= 0){ const line = buf.slice(0,i).trim(); buf = buf.slice(i+1);
         if(!line.startsWith("data:")) continue; const d = line.slice(5).trim(); if(d==="[DONE]") continue;
-        try { txt += JSON.parse(d).choices[0].delta.content || ""; } catch {}
-        out.innerHTML = renderAnswer(tidyAnswer(txt), allowed, n => hits[n-1] ? srcLink(hits[n-1]) : null, exact.length > 0).html; } }
-    if (!txt) out.textContent = "The AI returned no answer. Try again, or tick \"search only\" and read the sources.";
+        try { const ch = JSON.parse(d).choices[0]; txt += ch.delta.content || ""; finish = ch.finish_reason || finish; } catch {}
+        if (txt) out.innerHTML = renderAnswer(txt, {cite}).html; } }
+    if (txt) out.innerHTML = renderAnswer(txt, {cite, finish}).html; else out.textContent = EMPTY;
   } catch(err){ out.textContent = "Could not reach the local AI on port 8080 — is it still starting? (" + err + ")"; }
 };
 await load();
