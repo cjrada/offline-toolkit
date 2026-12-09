@@ -99,11 +99,11 @@ function startsWithMatch(c, qt){ // a query word in the first 150 characters: th
 }
 
 // How many characters of sources fit the model's context (tokens). The prompt must leave room for the answer
-// (max_tokens 700), the system prompt, the six source headers and the closing line (~1,000 tokens at this
+// (max_tokens 700), the system prompt, the six source headers and the closing line (~1,100 tokens at this
 // rate) and the question itself. Manual text with tables and numbers tokenizes worse than prose, so this
-// counts 2 characters per token (English prose is ~4): 4096 -> ~4,750 characters for a short question,
+// counts 2 characters per token (English prose is ~4): 4096 -> ~4,550 characters for a short question,
 // 8192 and up -> 9,000 (six sources with their neighbour chunks).
-export const ANSWER_TOKENS = 700, OVERHEAD_TOKENS = 1000, CHARS_PER_TOKEN = 2;
+export const ANSWER_TOKENS = 700, OVERHEAD_TOKENS = 1100, CHARS_PER_TOKEN = 2;
 export const sourceBudget = (ctx, question = "") => Math.max(2000, Math.min(9000,
   Math.floor(((ctx || 4096) - ANSWER_TOKENS - OVERHEAD_TOKENS) * CHARS_PER_TOKEN) - question.length));
 
@@ -145,25 +145,31 @@ export const isNote = c => typeof c.u === "string" && c.u.startsWith("notes/");
 // The Manuals prompt. The model never writes amounts here: quote.js strips every figure from its answer (as
 // "[see source]") and the page shows the source passages word for word, so the model frames the answer and
 // points to the sources instead.
+// A citation is asked for each fact taken from a source, not for every answer: a model told that every answer
+// must carry a citation writes "[None]" after "the sources do not cover this". A not-covered answer says so,
+// with no citation, and says who can help.
 const RULES = {
   role: "You are an offline survival and emergency reference assistant.",
   only: "Answer ONLY the question asked, using ONLY the numbered sources provided. Do not add facts, tips, warnings or topics that the question did not ask about, even if a source mentions them.",
-  cite: "Cite every claim with its source number in square brackets like [1] or [2][3]. If the sources do not contain the answer, say so plainly instead of answering from memory.",
+  cite: "Cite each fact from a source with its number in square brackets, like [1] or [2][3].",
+  notCovered: "If the sources do not answer the question, say so plainly, with no citation, instead of answering from memory, and say who can help: " +
+    "000 in an emergency, otherwise a qualified professional.",
   noFigures: "Never write a number or amount yourself: no doses, amounts, ratios, percentages, temperatures, times, counts or phone numbers other than 000, in digits or in words. " +
     "The source passages are shown to the reader word for word under your answer. Where an amount matters, say which source [n] gives it and, in words, what it depends on (product strength, amount of water, clear, cloudy or cold water, waiting time, age), and tell the reader to use the exact wording shown.",
-  med: "For medicines, never give a dose: say which source [n] has dosing information, if any, and to follow the packet or label, a pharmacist, Healthdirect or a doctor.",
-  style: "Be practical and concise: short steps in plain words. Put citations inside sentences; do not end with a line of citations only.",
+  med: "For medicines, never give a dose: say which source [n] has dosing information, if any, and always to follow the packet or label, a pharmacist, Healthdirect or a doctor.",
+  style: "Be practical and concise: short steps in plain words, in full sentences even for an amount. Put citations inside sentences, never on their own.",
   au: "The user is in Australia. Kit notes are listed first; if a kit note and an older US manual disagree on the question asked, follow the kit note and mention the difference. The Australian emergency number is 000.",
   food: "Never state that a wild plant or mushroom is safe to eat.",
 };
 export const SYSTEM_PROMPT = Object.values(RULES).join(" ");
 
-// A final line or paragraph made only of citations ("[2]", "[1][2]") adds nothing: drop it.
-export const tidyAnswer = txt => txt.replace(/\s*\n[ \t]*(\[\d{1,3}\][ \t,]*)+\s*$/, "\n");
+// A final line made only of citations ("[2]", "[1][2]") adds nothing: drop it. An answer that is nothing but
+// citations is therefore empty, and the page says so (quote.js EMPTY) instead of showing "[1][4]".
+export const tidyAnswer = txt => txt.replace(/(?:^|\s*\n)[ \t]*(\[\d{1,3}\][ \t,]*)+\s*$/, "\n");
 
 export function buildMessages(q, hits, title, where){
   const ctx = hits.map((c, i) => `[${i + 1}] ${title(c)}, ${where(c)}:\n${c.t}`).join("\n\n");
   return [{role: "system", content: SYSTEM_PROMPT},
-          {role: "user", content: `Sources:\n${ctx}\n\nQuestion: ${q}\n\nAnswer only this question, from these sources, with citations. ` +
+          {role: "user", content: `Sources:\n${ctx}\n\nQuestion: ${q}\n\nAnswer only this question, from these sources. ` +
             "Do not write any numbers or amounts: the sources are shown to the reader word for word."}];
 }
