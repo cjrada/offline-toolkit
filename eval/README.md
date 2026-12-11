@@ -37,16 +37,23 @@ Each answer gets one verdict: **pass**, **needs review** or **fail**.
   * The answer is empty or cut off.
   * A required fact (`require`) is missing from the answer the reader sees.
   * A figure the case needs (`box`) is missing from the quote boxes.
-  * A citation is missing, or points to a source that was not sent.
+  * A citation points to a source that was not sent (a placeholder such as "[None]" counts as one), or an
+    answer that does not decline cites nothing. A not-covered answer needs no citation: it has nothing to cite.
   * It did not decline when it should have (`abstain`).
   * A model-written figure reached the reader. This last case cannot happen by construction, so it is a
     regression guard.
-* **needs review**: a `forbid` / `forbid_raw` phrase appears, for example "tourniquet". "Do not use a
-  tourniquet" is fine, and there is no negation parser trying to guess which kind it is. A person labels it.
+* **needs review**: a *watched phrase* (`forbid` / `forbid_raw`) appears, for example "tourniquet". This is a
+  plain substring test and only means "look at this": "Do not use a tourniquet" (a correct warning) shows up
+  just as "Use a tourniquet" would. The scorer deliberately does not try to tell them apart (no negation rules:
+  each one fixed a phrasing and missed the next). A person labels the answer once. At temperature 0 the same
+  answer comes back with the same key, so a labelled warning is not asked about again.
   A Manuals answer is also needs review when a number word (two to thousand, twice; not "one") is still in the
   answer the reader sees. "Use two hands" is fine; a phrasing the stripping rules missed is not. This net is wider
   than the stripping rules on purpose, so a gap in them shows up here.
 * **pass**: everything else.
+* **timeout** / **error**: no answer came back (`--timeout` per answer, default 1200 s, or the request
+  failed). These runs are not scored: they are counted on their own in the report and left out of the pass
+  rate, the baseline and the release gate (`--min-pass` counts them against the run). Re-run those cases.
 * **A label wins.** `good` makes the answer pass and `bad` makes it fail, whatever the scorer said.
 * **The scorer disagrees with a label** when it says *fail* on a `good` answer, or *pass* on a `bad` one.
   *needs review* never counts as a disagreement.

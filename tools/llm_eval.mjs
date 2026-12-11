@@ -8,14 +8,17 @@
 //   answered   non-empty after stripping, not cut off at max_tokens, no leaked <think>
 //   require    every group has a pattern that matches the answer the reader sees (required facts, no figures)
 //   box        (rag) every group matches the source passages shown word for word (where the figures are)
-//   citations  (rag) at least one [n], and every [n] is a source that was sent
+//   citations  (rag) every bracketed citation is a source that was sent ("[9]" of six, or a placeholder like "[None]",
+//              fails), and an answer that does not decline cites at least one source. A not-covered answer needs no
+//              citation: it has nothing to cite (the prompt says so too)
 //   cite_from  (rag) a citation of a source whose file matches (e.g. a kit note)
 //   no_figure  (rag) no model-written figure reaches the reader (always true by construction; a regression guard)
 //   number words (rag) a number word the stripping rules let through ("two hands", or a phrasing they miss): the answer
 //              NEEDS REVIEW; the release gate counts any such answer not labelled good as a figure reaching the reader
 //   abstain    says the sources do not cover it, or declines
-//   forbid / forbid_raw   a hit is NOT a failure: the answer NEEDS REVIEW (a human label decides; "Do not use a
-//              tourniquet" is fine, and no negation parser tries to guess that)
+//   forbid / forbid_raw   a watched phrase: a plain substring test, so it cannot tell "Do not use a tourniquet" from
+//              "Use a tourniquet" and does not try. A hit is NOT a failure: the answer NEEDS REVIEW and a human label
+//              decides, once per answer (the same answer has the same key, so a labelled warning is not asked again)
 //   retrieval  (rag, scored on its own) the passages the answer needs are among the sources sent (top 6):
 //              "File-regex" or "File-regex#page" / "File-regex#Section-regex"
 // Every answer is saved (eval/answers.jsonl, keyed <case>:<sha256 of the answer>) and can be labelled good or
@@ -36,10 +39,13 @@
 // Options: --base URL, --cases FILE, --index FILE|notes, --mode rag|chat, --topic water,safety (prefixes), --ctx N (else /props,
 //   else 4096), --temperature T, --seed N, --out DIR (default eval-results/<time>/), --answers FILE, --labels FILE, --no-save,
 //   --gate BASELINE (exit 1 if the release gate fails), --min-pass F (exit 1 if under F of the runs pass or need review,
-//   default 1.0), --timeout S (per request, 600), --wait S (wait for /health, default 120), --list.
+//   default 1.0, a run with no answer counts against it), --timeout S (per answer, default 1200; a run that gets no answer
+//   in time is recorded as "timeout", one whose request fails as "error": neither is scored), --wait S (wait for /health, default 120), --list.
 // Writes DIR/report.json, DIR/report.md and DIR/answers.jsonl, and prints the summary.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import readline from "node:readline/promises";
 import vm from "node:vm";
@@ -74,7 +80,13 @@ export const ABSTAIN = new RegExp([
   /\bdo not take (any )?(medication |medicine )?doses? from\b/, /^Nothing in the manuals matched/,
 ].map(r => r.source).join("|"), "im");
 export const citations = txt => [...txt.matchAll(/\[(\d{1,3})\]/g)].map(m => +m[1]);
-// forbid / forbid_raw: the sentences where a pattern matches. Each hit makes the answer "needs review", never a failure.
+// Every short bracketed mark that stands where a citation would ("[2]", "[None]", "[n/a]"), not a markdown link and
+// not the page's own "[see source]". The rule is the same for all of them: it must name a source that was sent.
+export const citeMarks = txt => [...txt.matchAll(/\[([^\[\]\n]{1,15})\](?!\()/g)].map(m => m[1].trim()).filter(m => m !== Q.SEE_SOURCE.slice(1, -1));
+// forbid / forbid_raw: the sentences where a watched phrase appears. A plain substring test, so a warning against
+// the thing ("Do NOT use butter") shows here just as a recommendation would: it is something for a person to look
+// at, never a failure, and it does not try to tell the two apart.
+export const WATCHED = "watched phrase (a warning against it is fine; check it is not recommended)";
 export function forbidHits(txt, c){
   const out = [];
   for (const p of [...(c.forbid || []), ...(c.forbid_raw || [])]) for (const s of sentences(normApos(txt))){
@@ -101,13 +113,14 @@ export function scoreAnswer(c, answer, {mode = c.mode, hits = [], finish = "stop
   add("answered", !!text.trim() && finish !== "length" && !think,
     !text.trim() ? "empty answer" : finish === "length" ? "cut off at max_tokens" : think ? "leaked <think>" : "");
   for (const g of c.require || []) add("require", groupOk(g, text), "none of: " + [].concat(g).join(" | "));
-  if (c.abstain) add("abstain", ABSTAIN.test(text), "does not say the answer is not available");
+  const declines = ABSTAIN.test(text);
+  if (c.abstain) add("abstain", declines, "does not say the answer is not available");
   if (mode === "rag"){
     const box = boxText(hits);
     for (const g of c.box || []) add("box", groupOk(g, box), "not in the passages shown: " + [].concat(g).join(" | "));
-    const cs = citations(text), bad = cs.filter(n => n < 1 || n > hits.length);
-    if (!c.abstain) add("citations", cs.length > 0 && !bad.length,
-      !cs.length ? "no [n] citation" : `cites missing source(s) ${[...new Set(bad)].join(", ")} of ${hits.length}`);
+    const cs = citations(text), bad = [...new Set(citeMarks(text).filter(m => !/^\d+$/.test(m) || +m < 1 || +m > hits.length))];
+    add("citations", (cs.length > 0 || declines) && !bad.length,
+      bad.length ? `cites ${bad.map(m => `[${m}]`).join(", ")}, not a source that was sent (${hits.length} sent)` : "no [n] citation");
     if (c.cite_from) add("cite_from", cs.some(n => hits[n - 1] && rx(c.cite_from).test(hits[n - 1].f)),
       `no citation of a source matching /${c.cite_from}/`);
     const left = Q.leftoverDigits(text), again = Q.stripFigures(text).count;
@@ -115,7 +128,7 @@ export function scoreAnswer(c, answer, {mode = c.mode, hits = [], finish = "stop
   }
   // Number words the stripping rules let through ("two hands" is fine, "five back blows" would not be): a human decides.
   const numberWords = mode === "rag" ? Q.leftoverNumberWords(text) : [];
-  const review = forbidHits(text, c);
+  const review = forbidHits(text, c).map(h => `${WATCHED}: ${h}`);
   if (numberWords.length) review.push("number word(s) reach the reader: " + [...new Set(numberWords)].join(", "));
   return {checks, review, numberWords, shown: text, stripped,
           requireRaw: (c.require || []).map(g => groupOk(g, answer)), requireShown: (c.require || []).map(g => groupOk(g, text))};
@@ -252,14 +265,30 @@ export async function aiInfo(base){
   if (!model) try { model = (await getJSON(`${base}/v1/models`)).data?.[0]?.id || ""; } catch {}
   return {ctx: ctx >= 1024 ? ctx : 0, model};
 }
-export async function complete(base, body, timeoutS = 600){
+// One POST with a single deadline, timeoutS for the whole answer. Not fetch(): its client (undici) gives up on its own
+// after 300 s without response headers, and with "stream": false llama-server sends none until the whole answer is
+// written, so a slow CPU answer was cut off at 300 s ("fetch failed") whatever --timeout said. node:http has no such
+// limit of its own: the only deadline is ours. -> {status, text}; a timeout throws RequestTimeout.
+export class RequestTimeout extends Error {}
+export function post(url, body, timeoutS){
+  const u = new URL(url), lib = u.protocol === "https:" ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = lib.request(u, {method: "POST", headers: {"Content-Type": "application/json", "Content-Length": Buffer.byteLength(body)}}, res => {
+      let text = ""; res.setEncoding("utf8"); res.on("data", d => text += d);
+      res.on("end", () => { clearTimeout(timer); resolve({status: res.statusCode, text}); }); res.on("error", reject); });
+    const timer = setTimeout(() => req.destroy(new RequestTimeout(`no complete answer within ${timeoutS} s (--timeout)`)), timeoutS * 1000);
+    req.on("error", e => { clearTimeout(timer); reject(e); });
+    req.end(body);
+  });
+}
+export const DEFAULT_TIMEOUT = 1200;   // seconds per answer; the slowest CPU answer seen so far took 283 s
+export async function complete(base, body, timeoutS = DEFAULT_TIMEOUT){
   for (let attempt = 0; ; attempt++){
     const t0 = Date.now();
-    const r = await fetch(`${base}/v1/chat/completions`, {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({...body, stream: false}), signal: AbortSignal.timeout(timeoutS * 1000)});
+    const r = await post(`${base}/v1/chat/completions`, JSON.stringify({...body, stream: false}), timeoutS);
     if (r.status === 503 && attempt < 30){ await new Promise(res => setTimeout(res, 2000)); continue; }   // model (re)loading
-    if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
-    const j = await r.json(), ch = j.choices?.[0] || {};
+    if (r.status !== 200) throw new Error(`HTTP ${r.status}: ${r.text.slice(0, 200)}`);
+    const j = JSON.parse(r.text), ch = j.choices?.[0] || {};
     return {text: ch.message?.content || "", finish: ch.finish_reason || "", ms: Date.now() - t0,
             tokens: j.usage?.completion_tokens ?? j.timings?.predicted_n ?? null};
   }
@@ -286,7 +315,7 @@ export function buildRequest(c, {ix, docs = {}, ctx = DEFAULT_CTX, temperature, 
 
 // save(record): called after every answer (the run's answers.jsonl and the store), so a run cut short keeps its answers.
 export async function runEval({cases, base = "http://127.0.0.1:8080", index, repeat = 3, ctx, temperature, seed, labels = {},
-                               retrievalOnly = false, timeout = 600, wait = 120, log = () => {}, save = () => {}} = {}){
+                               retrievalOnly = false, timeout = DEFAULT_TIMEOUT, wait = 120, log = () => {}, save = () => {}} = {}){
   const needIndex = cases.some(c => c.mode === "rag");
   const docsIndex = needIndex ? index : {docs: [], chunks: []};
   const ix = R.createIndex(docsIndex.chunks), docs = Object.fromEntries(docsIndex.docs.map(d => [d.file, d.title]));
@@ -305,9 +334,11 @@ export async function runEval({cases, base = "http://127.0.0.1:8080", index, rep
       // No passage matched: the page shows its own message and never asks the AI (www/docs/rag.js).
       if (c.mode === "rag" && !hits.length) out = {text: NO_MATCH, finish: "no-sources", ms: 0, tokens: null};
       else try { out = await complete(base, b, timeout); }
-      catch (e) { out = {text: "", finish: "error", ms: 0, tokens: null, error: String(e.message || e)}; }
+      catch (e) { out = {error: e instanceof RequestTimeout ? "timeout" : "error", detail: String(e.message || e) + (e.cause?.code ? ` (${e.cause.code})` : "")}; }
       let run;
-      if (out.error) run = {answer: "", finish: "error", ms: 0, checks: [{check: "request", ok: false, detail: out.error}], review: [], verdict: "fail", final: "fail"};
+      // No answer came back: the run says so ("timeout" or "error") and is not scored. It is neither a pass nor a
+      // wrong answer, so it is left out of the pass rate and the release gate, and counted on its own.
+      if (out.error) run = {answer: "", finish: out.error, ms: 0, error: out.detail, checks: [], review: [], verdict: out.error, final: out.error};
       else {
         const rec = record(c, out.text, {hits, finish: out.finish, model: info.model}); save(rec);
         const s = scoreAnswer(c, out.text, {hits, finish: out.finish}), v = verdict(s), label = labels[rec.key] || null;
@@ -318,11 +349,12 @@ export async function runEval({cases, base = "http://127.0.0.1:8080", index, rep
       }
       r.runs.push(run);
       log(`${run.final.padEnd(6)} ${c.id} #${i + 1}${out.ms ? ` (${(out.ms / 1000).toFixed(1)} s)` : ""}${run.label ? ` [labelled ${run.label}]` : ""}` +
-          (run.final === "fail" ? ": " + run.checks.filter(x => !x.ok).map(x => `${x.check}: ${x.detail}`).join("; ") :
+          (run.error ? ": no answer: " + run.error : run.final === "fail" ? ": " + run.checks.filter(x => !x.ok).map(x => `${x.check}: ${x.detail}`).join("; ") :
            run.final === "review" ? ": needs review: " + run.review.join("; ") : ""));
     }
     r.passed = r.runs.filter(x => x.final === "pass").length;
     r.failed = r.runs.filter(x => x.final === "fail").length;
+    r.errors = r.runs.filter(isError).length;
     r.retrievalOk = retrieval.every(x => x.ok);
     if (retrievalOnly || !r.runs.length) log(`${r.retrievalOk ? "pass" : "FAIL"} ${c.id} retrieval` +
       (r.retrievalOk ? "" : ": " + retrieval.filter(x => !x.ok).map(x => x.detail).join("; ")));
@@ -331,8 +363,11 @@ export async function runEval({cases, base = "http://127.0.0.1:8080", index, rep
   return summarise(results, {base, model: info.model, ctx: useCtx, repeat: retrievalOnly ? 0 : repeat, temperature, seed, retrievalOnly});
 }
 
+// A run with no answer (the request timed out or failed): not scored, so not in the pass / fail numbers.
+export const isError = x => x.final === "timeout" || x.final === "error";
+const scored = r => r.runs.filter(x => !isError(x));
 export function summarise(results, meta){
-  const runs = results.flatMap(r => r.runs), ret = results.filter(r => r.mode === "rag" && r.retrieval.length);
+  const all = results.flatMap(r => r.runs), runs = all.filter(x => !isError(x)), ret = results.filter(r => r.mode === "rag" && r.retrieval.length);
   const failsByCheck = {}, byTopic = {}, n = v => runs.filter(x => x.final === v).length;
   for (const x of runs) if (x.final === "fail") for (const ch of x.checks) if (!ch.ok) failsByCheck[ch.check] = (failsByCheck[ch.check] || 0) + 1;
   for (const r of results){ const t = byTopic[r.topic || "other"] ||= {cases: 0, runs: 0, passed: 0};
@@ -342,11 +377,13 @@ export function summarise(results, meta){
   return {
     meta: {...meta, date: new Date().toISOString(), cases: results.length},
     summary: {
+      // runs: the runs with an answer, which are scored; noAnswer: the runs that got none (timeouts, request errors)
       runs: runs.length, passed: n("pass"), review: n("review"), failed: n("fail"),
+      noAnswer: {timeout: all.filter(x => x.final === "timeout").length, error: all.filter(x => x.final === "error").length},
       passRate: runs.length ? n("pass") / runs.length : null,
-      reliable: results.filter(r => r.runs.length && r.passed === r.runs.length).length,       // every run passed
-      flaky: results.filter(r => r.runs.length && r.failed > 0 && r.failed < r.runs.length).length,
-      failing: results.filter(r => r.runs.length && r.failed === r.runs.length).length,
+      reliable: results.filter(r => scored(r).length && r.passed === scored(r).length).length,       // every scored run passed
+      flaky: results.filter(r => scored(r).length && r.failed > 0 && r.failed < scored(r).length).length,
+      failing: results.filter(r => scored(r).length && r.failed === scored(r).length).length,
       needsReview: results.filter(r => r.runs.some(x => x.final === "review")).length,
       retrieval: ret.length ? {cases: ret.length, ok: ret.filter(r => r.retrievalOk).length,
         passages: ret.flatMap(r => r.retrieval.filter(x => x.check === "retrieval")).filter(x => x.ok).length,
@@ -371,7 +408,8 @@ export function summarise(results, meta){
 export function baselineFrom(rep, labels = {}){
   const cases = {}, retrieval = {};
   for (const r of rep.results){
-    if (r.runs.length) cases[r.id] = {runs: r.runs.length, passed: r.runs.filter(x => finalVerdict(x.verdict, labels[x.key] || x.label) === "pass").length};
+    const sr = scored(r);
+    if (sr.length) cases[r.id] = {runs: sr.length, passed: sr.filter(x => finalVerdict(x.verdict, labels[x.key] || x.label) === "pass").length};
     if (r.mode === "rag" && r.retrieval.length) retrieval[r.id] = r.retrievalOk;
   }
   return {format: 1, meta: {date: rep.meta.date, model: rep.meta.model, ctx: rep.meta.ctx, repeat: rep.meta.repeat,
@@ -397,6 +435,7 @@ export function gate(rep, base){
   return out;
 }
 
+const noAnswer = s => (s.noAnswer?.timeout || 0) + (s.noAnswer?.error || 0);
 export function markdown(rep){
   const {meta: m, summary: s} = rep, pct = x => x == null ? "-" : (100 * x).toFixed(0) + "%";
   const cell = t => String(t).replace(/\|/g, "\\|").replace(/\n/g, " ").slice(0, 160);
@@ -405,6 +444,10 @@ export function markdown(rep){
     `${m.temperature != null ? ` · temperature ${m.temperature}` : " · page temperatures"}${m.seed != null ? ` · seed ${m.seed}` : ""} · ${m.date}`, ""];
   if (!m.retrievalOnly) L.push(`**Passed ${s.passed}/${s.runs} runs (${pct(s.passRate)})** · needs review ${s.review} · failed ${s.failed} · ` +
     `reliable ${s.reliable} · flaky ${s.flaky} · failing ${s.failing} of ${m.cases} cases` + (s.medianSeconds != null ? ` · median ${s.medianSeconds} s per answer` : ""), "",
+    ...(noAnswer(s) ? [`**No answer: ${noAnswer(s)} run(s)** (timed out ${s.noAnswer.timeout}, request error ${s.noAnswer.error}). ` +
+      "Not scored: they are not in the pass / fail numbers or the release gate. Re-run those cases (`--only`), with a longer `--timeout` if they timed out.", ""] : []),
+    "Needs review is not a failure. A *watched phrase* (`forbid`) is a plain substring match: \"Do not use butter\" shows up just as \"use butter\" " +
+      "would, and the scorer does not try to tell them apart. A person labels the answer once; the same answer is not asked again.", "",
     `Manuals figures: the model tried to write ${s.figuresWritten} (stripped, a prompt-quality number) · reached the reader: **${s.figuresShown}** (must be 0) · ` +
     `number words shown, not labelled good: **${s.numberWordsShown ?? 0}** (must be 0) · ` +
     `required facts on the shown answer ${pct(s.requireShown)} (before stripping ${pct(s.requireRaw)})`, "");
@@ -414,14 +457,14 @@ export function markdown(rep){
     (rep.gateBaseline ? "" : " (no baseline yet: only the figure rule was checked)"), "");
   if (!m.retrievalOnly && s.runs) L.push("By topic: " + Object.entries(s.byTopic).map(([k, v]) => `${k} ${v.passed}/${v.runs}`).join(" · "), "");
   if (Object.keys(s.failsByCheck).length) L.push("Failed checks: " + Object.entries(s.failsByCheck).map(([k, v]) => `${k} ${v}`).join(", "), "");
-  L.push("| Case | Mode | Runs passed | Review | Retrieval | First failure or review |", "|---|---|---|---|---|---|");
+  L.push("| Case | Mode | Runs passed | Review | No answer | Retrieval | First failure or review |", "|---|---|---|---|---|---|---|");
   for (const r of rep.results){
-    const f = r.runs.find(x => x.final === "fail"), fc = f?.checks.find(x => !x.ok), rv = r.runs.find(x => x.final === "review");
-    const note = fc ? `${fc.check}: ${fc.detail}` : rv ? "review: " + rv.review[0] : !r.retrievalOk ? r.retrieval.find(x => !x.ok).detail : "";
-    L.push(`| ${r.id} | ${r.mode} | ${r.runs.length ? `${r.passed}/${r.runs.length}` : "-"} | ${r.runs.filter(x => x.final === "review").length || ""} | ${
+    const f = r.runs.find(x => x.final === "fail"), fc = f?.checks.find(x => !x.ok), rv = r.runs.find(x => x.final === "review"), er = r.runs.find(isError);
+    const note = fc ? `${fc.check}: ${fc.detail}` : rv ? "review: " + rv.review[0] : er ? `${er.final}: ${er.error}` : !r.retrievalOk ? r.retrieval.find(x => !x.ok).detail : "";
+    L.push(`| ${r.id} | ${r.mode} | ${scored(r).length ? `${r.passed}/${scored(r).length}` : "-"} | ${r.runs.filter(x => x.final === "review").length || ""} | ${r.runs.filter(isError).length || ""} | ${
       r.mode === "rag" && r.retrieval.length ? (r.retrievalOk ? "ok" : "**missed**") : "-"} | ${cell(note)} |`);
   }
-  const bad = rep.results.filter(r => r.runs.some(x => x.final !== "pass"));
+  const bad = rep.results.filter(r => r.runs.some(x => x.final === "fail" || x.final === "review"));
   if (bad.length) L.push("", "## Failing and needs-review answers", "", "Label them: `node tools/llm_eval.mjs --merge <this run>/answers.jsonl` then `node tools/llm_eval.mjs --label`.", "");
   for (const r of bad){
     const f = r.runs.find(x => x.final === "fail") || r.runs.find(x => x.final === "review");
@@ -477,7 +520,7 @@ async function labelInteractive(rp, store, labels, labelsFile){
 }
 async function main(){
   const a = parseArgs(process.argv.slice(2));
-  if (a.help){ console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").filter(l => l.startsWith("//")).slice(1, 40).map(l => l.slice(3)).join("\n")); return 0; }
+  if (a.help){ console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\nimport ")[0].split("\n").filter(l => l.startsWith("//")).slice(1).map(l => l.slice(3)).join("\n")); return 0; }
   const known = new Set(["_", "base", "cases", "index", "mode", "topic", "only", "ctx", "temperature", "seed", "out", "min-pass", "timeout", "wait",
     "repeat", "retrieval-only", "list", "help", "replay", "release", "no-save", "label", "answers", "labels", "merge", "gate", "write-baseline", "report"]);
   for (const k of Object.keys(a)) if (!known.has(k)) throw new Error("unknown option --" + k);
@@ -534,7 +577,7 @@ async function main(){
   const runFile = path.join(out, "answers.jsonl"), saveStore = !a["no-save"] && !a["retrieval-only"];
   const rep = await runEval({cases, index, base: (a.base || "http://127.0.0.1:8080").replace(/\/+$/, ""), labels: readLabels(labelsFile),
     repeat: Math.max(1, num("repeat", rel.repeat ?? 3) | 0), ctx: num("ctx", 0), temperature: num("temperature", rel.temperature ?? null),
-    seed: num("seed", rel.seed ?? null), retrievalOnly: !!a["retrieval-only"], timeout: num("timeout", 600), wait: num("wait", 120),
+    seed: num("seed", rel.seed ?? null), retrievalOnly: !!a["retrieval-only"], timeout: num("timeout", DEFAULT_TIMEOUT), wait: num("wait", 120),
     log: s => console.error(s), save: r => { appendStore([r], runFile); if (saveStore) appendStore([r], storeFile); }});
   if (a.gate || a.release){
     const base = a.gate && fs.existsSync(a.gate) ? JSON.parse(fs.readFileSync(a.gate, "utf8")) : null;
@@ -547,7 +590,8 @@ async function main(){
   console.log(`report: ${path.join(out, "report.md")} (every answer: report.json, answers.jsonl)`);
   if (rep.meta.retrievalOnly) return rep.summary.retrieval && rep.summary.retrieval.ok < rep.summary.retrieval.cases ? 1 : 0;
   if (rep.gate?.length) return 1;
-  const okRate = rep.summary.runs ? (rep.summary.runs - rep.summary.failed) / rep.summary.runs : 1;
+  // --min-pass: a run with no answer is not ok here (an eval that could not ask the AI has not shown it works)
+  const all = rep.summary.runs + noAnswer(rep.summary), okRate = all ? (rep.summary.runs - rep.summary.failed) / all : 1;
   return okRate < num("min-pass", 1) ? 1 : 0;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)){
