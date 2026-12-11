@@ -229,8 +229,8 @@ await test("prompt: no topic example; only the question; the model writes no fig
   assert.match(p, /The source passages are shown to the reader word for word under your answer/);
   for (const c of ["product strength", "amount of water", "clear, cloudy or cold water", "waiting time", "age"]) assert.ok(p.includes(c), c);
   assert.match(p, /For medicines, never give a dose/);
-  assert.match(p, /If the sources do not contain the answer, say so plainly instead of answering from memory/);
-  assert.match(p, /do not end with a line of citations only/);
+  assert.match(p, /If the sources do not answer the question, say so plainly, with no citation, instead of answering from memory, and say who can help: 000 in an emergency/);
+  assert.match(p, /in full sentences even for an amount\. Put citations inside sentences, never on their own\./);
   assert.match(p, /Kit notes are listed first/);
   assert.doesNotMatch(p, /exactly as its source states it|quote the rows/, "nothing asks it to restate amounts");
   assert.ok(p.length < 2000, "short enough for a 4B model: " + p.length);
@@ -239,6 +239,19 @@ await test("prompt: no topic example; only the question; the model writes no fig
   assert.equal(m[0].content, p);
   assert.match(m[1].content, /^Sources:\n\[1\] /); assert.match(m[1].content, /Question: How do I make water safe to drink\?/);
   assert.match(m[1].content, /Do not write any numbers or amounts: the sources are shown to the reader word for word\.$/);
+});
+await test("prompt: a not-covered answer is not asked for a citation, and gives the referral (no \"[None]\" placeholder)", () => {
+  // The live eval: told to cite "every claim" and to answer "with citations", the model ended its refusals with "[None]"
+  // and dropped the referral. A citation is asked per fact taken from a source; a not-covered answer has none.
+  const p = R.SYSTEM_PROMPT, u = R.buildMessages(Q, R.search(ix, Q), c => c.f, c => `page ${c.p}`)[1].content;
+  assert.doesNotMatch(p + u, /cite every|every claim|every answer|with citations|always cite|must cite/i, "nothing asks every answer to carry a citation");
+  assert.match(p, /Cite each fact from a source with its number in square brackets/);
+  const notCovered = p.match(/If the sources do not answer the question[^.]*\./)[0];
+  assert.match(notCovered, /with no citation/); assert.match(notCovered, /instead of answering from memory/);
+  assert.match(notCovered, /who can help: 000 in an emergency, otherwise a qualified professional/);
+  assert.match(p, /For medicines, never give a dose: [^.]*always to follow the packet or label, a pharmacist, Healthdirect or a doctor\./, "the medicine referral, also on a refusal");
+  assert.match(p, /using ONLY the numbered sources/, "citations still point to the sources sent");
+  assert.doesNotMatch(p + u, /\[none\]|n\/a/i, "no placeholder to copy");
 });
 
 // ---------------------------------------------------------------- amounts by construction (quote.js)
@@ -475,6 +488,9 @@ await test("answers: a trailing citation-only line is dropped, citations inside 
   assert.equal(R.tidyAnswer("Add 5 drops [2].\n[1][2]\n"), "Add 5 drops [2].\n");
   assert.equal(R.tidyAnswer("Add 5 drops [2]. [3]"), "Add 5 drops [2]. [3]");
   assert.equal(R.tidyAnswer("[1] says boil it."), "[1] says boil it.");
+  assert.equal(R.tidyAnswer("[1][4]"), "\n", "an answer of citations only is empty (rag-boil-altitude: \"[1][4]\", then stop)");
+  assert.equal(R.tidyAnswer("[1][4] Boil it for longer higher up."), "[1][4] Boil it for longer higher up.");
+  assert.equal(QT.renderAnswer("[1][4]").html, `<p>${QT.EMPTY.replace(/"/g, "&quot;")}</p>`, "shown as no answer, not as \"[1][4]\"");
   assert.match(page("www/docs/quote.js"), /tidyAnswer\(String\(text/);
 });
 await test("chat: kit system prompt and history trimming", () => {
