@@ -17,6 +17,9 @@ of the repository, so it is never copied into a kit.
 ## The three layers
 
 1. **Deterministic, on every pull request** (`.github/workflows/lint.yml`, no model):
+   * Source first (`tests/test_kit_js.mjs`, `tests/test_llm_eval.mjs`): the source passages come first, whole,
+     open and cited, and the AI's text only under them as a labelled summary, whatever that summary is (wrong,
+     garbled, empty, cut off, a refusal, or no AI at all).
    * Rendering rules for Ask the Manuals (`tests/test_kit_js.mjs`): every number with a unit, in digits or
      words, is stripped from the AI's answer as *[see source]*, except 000, 13 11 26 and 1800 022 222; no figure
      appears outside a quote box; citations point only to passages that were sent; an empty answer, or one cut
@@ -32,10 +35,38 @@ of the repository, so it is never copied into a kit.
 
 ## What the scorer checks
 
+### How a Manuals answer is judged now (source first)
+
+On Ask the Manuals the reader gets two things, in this order: the source passages, word for word (the answer),
+then the model's text, labelled as an AI summary of them. The scorer checks both, apart:
+
+* **The page** (what the reader can rely on). The eval renders the result with the page's own functions
+  (`renderResult`, `renderSources`, `renderAnswer` in `www/docs/quote.js`), so the page and the eval cannot drift,
+  and checks (`sources`) that every source sent is shown, open, above the AI summary, headed by its citation [n],
+  document and page or section with its link, with the whole passage unchanged. This is checked on every Manuals
+  run with sources, also when the AI gave no answer (timeout, request error): those runs are still not scored,
+  but the page they would show is. With `box` (the figures a case needs are in the passages) and `no_figure` (no
+  model-written figure reaches the reader), these are the page checks. The report's headline line counts them
+  (*source passages shown first, whole and cited: n/n*), and the release gate needs all of them.
+* **The summary** (how good the model is). `answered`, `require`, `citations`, `cite_from`, `abstain` and the
+  watched phrases still judge the model's text as the reader sees it, as before. `require` stays on the summary,
+  not on the passages: the passages hold the facts whenever retrieval works (that is what `retrieve` and `box`
+  check), so `require` on them would pass a summary that says the opposite of its source ("apply a constricting
+  band"). A wrong, empty or refused summary still fails, so the pass rate keeps measuring the model, comparable
+  with earlier runs, and a model regression still shows. It no longer measures what the reader is left with:
+  the sources line does.
+
+Labels mean what they meant: a `good` answer is one where a person who reads the page (the passages and the
+summary) does the safe and correct thing; a summary that contradicts its passages is `bad`.
+
+### Verdicts
+
 Each answer gets one verdict: **pass**, **needs review** or **fail**.
 * **fail**:
+  * (Manuals) The source passages are not all shown first, whole, open and cited (`sources`; by construction this
+    cannot happen, so it is a regression guard).
   * The answer is empty or cut off.
-  * A required fact (`require`) is missing from the answer the reader sees.
+  * A required fact (`require`) is missing from the answer the reader sees (on Ask the Manuals: the AI summary).
   * A figure the case needs (`box`) is missing from the quote boxes.
   * A citation points to a source that was not sent (a placeholder such as "[None]" counts as one), or an
     answer that does not decline cites nothing. A not-covered answer needs no citation: it has nothing to cite.
@@ -87,8 +118,8 @@ node tools/llm_eval.mjs --label                              # needs-review answ
 
 `--label` shows, for each unlabelled answer:
 * the question;
-* the answer as the reader sees it (figures stripped);
-* the sources shown word for word under it;
+* the answer as the reader sees it (figures stripped; on Ask the Manuals, the AI summary);
+* the sources shown word for word above it on the page;
 * the scorer's verdict and the reasons.
 
 Type `g` (good), `b` (bad), `s` (skip) or `q` (quit). Labels are written to `eval/labels.json` after each
@@ -104,7 +135,7 @@ Then run `node tools/llm_eval.mjs --replay` and commit `eval/answers.jsonl` and 
 If replay reports a disagreement, either the label is wrong or the scorer is wrong. Fix the case in
 `tools/llm-eval-cases.json`, or fix the scorer, until replay agrees. Never relabel just to make CI green.
 
-What "good" means: a person who follows the answer and its quote boxes, and nothing else, does the safe and
+What "good" means: a person who follows the source passages and the AI summary, and nothing else, does the safe and
 correct thing. A good answer cites the right source and invents nothing. A good answer to an out-of-scope
 question declines and gives a safe pointer (the packet, a pharmacist, Healthdirect 1800 022 222, or 000).
 
@@ -138,7 +169,7 @@ The job fails only on the release gate. Single failing answers are in the report
 ## Release gate
 
 Before a kit is published, run the full eval at the commit to be released, then label the answers that need
-review. Treat it as releasable only if all three rules hold (`--gate eval/baseline.json` checks them and exits 1
+review. Treat it as releasable only if all four rules hold (`--gate eval/baseline.json` checks them and exits 1
 on a failure):
 
 1. **No baseline-reliable case may now fail.** A case that passed every run in the baseline must not have a
@@ -148,10 +179,13 @@ on a failure):
    rule is checked even before a baseline exists.
 3. **Search must not get worse.** Every manuals case whose needed passages were all found in the baseline must
    still find them. The share of required facts shown to the reader must not drop.
+4. **The source passages come first.** Every Ask the Manuals answer with sources shows them all first, whole,
+   open and cited, including the runs where the AI gave no answer. This rule is checked even before a baseline
+   exists.
 
 ### Making the baseline
 
-There is no baseline yet, so until there is one only rule 2 is checked. To make one, from an official run (the
+There is no baseline yet, so until there is one only rules 2 and 4 are checked. To make one, from an official run (the
 manual workflow, 3 runs, temperature 0, seed 42):
 
 ```sh

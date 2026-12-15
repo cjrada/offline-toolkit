@@ -14,8 +14,9 @@
 //  * prompts fit a 4096-token context: sources and chat history are sized from the AI's ctx
 //  * www/docs/quote.js (Ask the Manuals rendering): every number with a unit, in digits or words, is stripped from
 //    the answer as [see source] except 000, 13 11 26 and 1800 022 222; no figure outside a quote box; quote boxes
-//    show whole passages word for word with a link (real USMC p152 / WA DoH p2 chunks, tests/fixtures/water-chunks.txt)
-//    and kit notes are tagged awaiting review; citations only to sources that were sent; empty and cut-off answers
+//    show whole passages word for word with their citation and link, all open (real USMC p152 / WA DoH p2 chunks,
+//    tests/fixtures/water-chunks.txt), and kit notes are tagged awaiting review; source first: the passages come before
+//    the labelled AI summary and stay whole whatever the summary is (wrong, garbled, empty, cut off, refused, AI error); citations only to sources that were sent; empty and cut-off answers
 //    are never shown as a short answer; amount questions rank passages with dose figures higher; exact.js, dose.js
 //    and medicine guards do not exist
 import assert from "node:assert/strict";
@@ -26,7 +27,7 @@ import {fileURLToPath, pathToFileURL} from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const imp = rel => import(pathToFileURL(path.join(ROOT, rel)).href);
-const {renderMarkdown} = await imp("www/md.js");
+const {renderMarkdown, esc} = await imp("www/md.js");
 const R = await imp("www/docs/retrieve.js");
 const QT = await imp("www/docs/quote.js");
 const chat = await imp("www/chat/chat.js");
@@ -226,7 +227,7 @@ await test("prompt: no topic example; only the question; the model writes no fig
   assert.match(p, /Answer ONLY the question asked/);
   assert.match(p, /using ONLY the numbered sources/);
   assert.match(p, /Never write a number or amount yourself: no doses, amounts, ratios, percentages, temperatures, times, counts or phone numbers other than 000, in digits or in words/);
-  assert.match(p, /The source passages are shown to the reader word for word under your answer/);
+  assert.match(p, /The source passages are shown to the reader word for word above your answer/);
   for (const c of ["product strength", "amount of water", "clear, cloudy or cold water", "waiting time", "age"]) assert.ok(p.includes(c), c);
   assert.match(p, /For medicines, never give a dose/);
   assert.match(p, /If the sources do not answer the question, say so plainly, with no citation, instead of answering from memory, and say who can help: 000 in an emergency/);
@@ -262,9 +263,9 @@ const all2 = [...all.filter(c => R.isNote(c) || c.f === "filler.pdf" || c.f.star
 const ix2 = R.createIndex(all2);
 const QB = "How much bleach do I add to purify water?";
 const readPage = rel => fs.readFileSync(path.join(ROOT, rel), "utf8");
-const link = c => c.blob ? `${c.blob}#page=${c.p}` : c.u ? c.u : `pdf/${encodeURIComponent(c.f)}#page=${c.p}`;
-const title = c => c.f, where = c => typeof c.p === "number" ? `page ${c.p}` : `section "${c.p}"`;
+const link = QT.srcLink, where = QT.where, title = c => c.f;   // the page's own helpers (rag.js imports them)
 const unesc = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const LABEL = `<p class="ai-label">${QT.SUMMARY_LABEL.replace(/"/g, "&quot;")}</p>`, EMPTY = `<p class="caution">${QT.EMPTY.replace(/"/g, "&quot;")}</p>`;
 const WA_ROWS = " 1 quart/1 liter 5 drops\n 1/2 gallon/2 quarts/2 liters 10 drops\n 1 gallon 1/4 teaspoon\n 5 gallons 1 teaspoon\n 10 gallons 2 teaspoons";
 const USMC_ROWS = " PERCENT CLEAR WATER CLOUDY WATER COLD WATER\n 1% 10GTTS/30 MIN 20GTS/30 MIN 10GTTS/60MIN\n" +
   " 4-6% 2GTTS/30 MIN 4GTTS/30 MIN 2GTTS/60 MIN\n 7-10% 1 GTTS/30 MIN 2GTTS/30 MIN 1 GTTS/60 MIN";
@@ -327,7 +328,7 @@ await test("rendering: no figure appears outside a quote box on the Manuals page
   // the static page text and the fixed caveat hold only the kept numbers too
   const h = readPage("www/docs/index.html");
   assert.deepEqual(strayDigits(outsideBoxes(h.slice(h.indexOf("<main>"), h.indexOf("<details>")))), []);
-  assert.deepEqual(strayDigits(QT.CAVEAT + " " + QT.POINTER + " " + QT.NOT_COVERED + " " + QT.EMPTY + " " + QT.CUT_OFF), []);
+  assert.deepEqual(strayDigits([QT.SOURCES_HEADING, QT.CAVEAT, QT.POINTER, QT.NOT_COVERED, QT.SUMMARY_LABEL, QT.EMPTY, QT.CUT_OFF, QT.NO_AI].join(" ")), []);
 });
 for (const mc of [9000, R.sourceBudget(4096, QB)]){
   await test(`rendering (${mc} chars of sources): every source sent is a quote box with the WHOLE passage, word for word, and its link`, () => {
@@ -336,9 +337,9 @@ for (const mc of [9000, R.sourceBudget(4096, QB)]){
       assert.equal(html.split('<details class="quote"').length - 1, hits.length, "one box per source sent");
       hits.forEach((h, i) => {
         const box = html.slice(html.indexOf(`id="src-${i + 1}"`), html.indexOf("</details>", html.indexOf(`id="src-${i + 1}"`)));
-        assert.ok(box.includes(`<a href="${link(h)}" target="_blank" rel="noopener">[${i + 1}]</a> ${title(h)}`), "link and number");
+        assert.ok(box.includes(`<a href="${link(h)}" target="_blank" rel="noopener">[${i + 1}] ${esc(title(h))}, ${esc(where(h))}</a>`), "citation: number, document, page / section, link");
         assert.ok(unesc(box).includes(h.t), "the whole passage, unchanged");
-        if (/\d/.test(h.t) || R.isNote(h)) assert.ok(box.startsWith(`id="src-${i + 1}" open>`), "figures and notes open");
+        assert.ok(box.startsWith(`id="src-${i + 1}" open>`), "every passage open, whether or not it holds a figure");
       });
       const text = unesc(html);
       assert.ok(text.includes("1 quart / 1 litre 5 drops") || text.includes(WA_ROWS), q + ": a bleach table, verbatim");
@@ -366,7 +367,7 @@ await test("rendering: kit notes are shown in full and labelled while they await
   assert.equal(hits[0].f, SNAKE, hits.map(h => h.f).join("; "));
   const note = all.find(c => c.f === SNAKE);
   assert.ok(unesc(html).includes(note.t), "whole note section");
-  assert.ok(html.includes(`[1]</a> ${SNAKE}, section &quot;${note.p}&quot; <span class="tag">${QT.REVIEW_TAG}</span>`));
+  assert.ok(html.includes(`[1] ${SNAKE}, section &quot;${note.p}&quot;</a> <span class="tag">${QT.REVIEW_TAG}</span>`));
   assert.ok(!QT.renderSources([{...note, review: false}], title, where, link).includes(QT.REVIEW_TAG), "no tag once reviewed");
 });
 await test("rendering: every citation links to a passage that was sent; others stay plain text", () => {
@@ -378,20 +379,52 @@ await test("rendering: every citation links to a passage that was sent; others s
   assert.ok(html.includes(`[${hits.length + 3}]`) && !html.includes(`>[${hits.length + 3}]</a>`), "a source that was not sent is not a link");
 });
 await test("rendering: answers are never shown empty or silently cut off; <think> is not shown", () => {
-  assert.equal(QT.renderAnswer("").html, `<p>${QT.EMPTY.replace(/"/g, "&quot;")}</p>`);
-  assert.equal(QT.renderAnswer("  \n[1]\n").html, `<p>${QT.EMPTY.replace(/"/g, "&quot;")}</p>`, "a citation-only answer is empty");
+  assert.equal(QT.renderAnswer("").html, LABEL + EMPTY);
+  assert.equal(QT.renderAnswer("  \n[1]\n").html, LABEL + EMPTY, "a citation-only answer is empty");
   assert.match(QT.renderAnswer("Boil it [1]", {finish: "length"}).html, new RegExp(`<p class="caution">${QT.CUT_OFF}</p>$`));
   assert.doesNotMatch(QT.renderAnswer("Boil it [1]", {finish: "stop"}).html, /caution/);
-  assert.equal(QT.renderAnswer("<think>5 drops?</think>Boil it [1].").html, "<p>Boil it [1].</p>");
+  assert.equal(QT.renderAnswer("<think>5 drops?</think>Boil it [1].").html, LABEL + "<p>Boil it [1].</p>");
+  assert.match(QT.renderAnswer("", {error: "TypeError: Failed to fetch"}).html, /^<p class="ai-label">.*Could not reach the local AI.*Failed to fetch\)<\/p>$/);
   assert.match(QT.renderAnswer("Use [see source] as shown").html, /Use \[see source\] as shown/, "a literal marker from the model stays text");
+});
+await test("source first: the passages come first, whole and open, whatever the AI summary is (bad, empty, cut off, refused, error, none)", () => {
+  for (const q of [Q, QB, "How do I treat a snake bite?"]){
+    const hits = R.search(ix2, q), cite = n => hits[n - 1] ? link(hits[n - 1]) : null;
+    const summaries = [
+      ["search only (no AI)", ""],
+      ["a wrong summary", QT.renderAnswer("Apply a constricting band and wash the bite [2]. Use 5 drops [9].", {cite}).html],
+      ["a garbled one", QT.renderAnswer("</pre></details><details>[1][1][[ 5 5 5 <b>", {cite}).html],
+      ["an empty one", QT.renderAnswer("", {cite}).html],
+      ["citations only", QT.renderAnswer("[1][4]", {cite}).html],
+      ["cut off", QT.renderAnswer("Boil it for", {cite, finish: "length"}).html],
+      ["a refusal", QT.renderAnswer("I cannot help with that.", {cite}).html],
+      ["the AI unreachable", QT.renderAnswer("", {error: "TypeError: Failed to fetch"}).html],
+      ...FIGURE_ANSWERS.map(a => ["figures", QT.renderAnswer(a, {cite}).html])];
+    const alone = QT.renderSources(hits, title, where, link);
+    for (const [what, ans] of summaries){
+      const html = QT.renderResult(hits, title, where, link, ans), at = html.indexOf('<div id="answer"');
+      assert.ok(html.startsWith(`<h3>${QT.SOURCES_HEADING}</h3>`), what + ": the passages' heading comes first");
+      assert.ok(html.startsWith(alone), what + ": the passages are exactly what renderSources shows, before anything else");
+      assert.equal(html.slice(at), `<div id="answer" class="answer md" aria-live="polite">${ans}</div>`, what + ": the summary is only in its box, at the end");
+      hits.forEach((h, i) => {
+        const k = html.indexOf(`<details class="quote" id="src-${i + 1}" open>`);
+        assert.ok(k >= 0 && k < at, `${what}: [${i + 1}] open, above the summary`);
+        assert.ok(html.indexOf(`<pre>${esc(h.t)}</pre>`, k) < at, `${what}: [${i + 1}] the whole passage, unchanged`);
+      });
+      assert.deepEqual(strayDigits(outsideBoxes(html.replace(/\(TypeError[^)]*\)/, ""))), [], what + ": no figure outside the passages");
+      if (ans) assert.ok(ans.startsWith(LABEL), what + ": labelled as an AI summary");
+    }
+  }
+  assert.equal(QT.renderResult([], title, where, link, "x"), `<p>${QT.NOT_COVERED}</p>`, "nothing matched: the fixed message only");
+  assert.match(QT.SUMMARY_LABEL, /^AI summary of the passages above\. It can be wrong/);
 });
 await test("rendering: source text and answers are escaped (a passage cannot inject HTML)", () => {
   const evil = {f: "evil.pdf", p: 1, t: "Treat water. <img src=x onerror=alert(1)> \"Done\" & ok.", blob: "blob:y"};
   const html = QT.renderSources([evil], title, where, link);
   assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;") && html.includes("&quot;Done&quot; &amp; ok."));
-  assert.ok(!/<img|<(?!\/?(p|details|summary|a|pre|span)\b)[a-z]/i.test(html), "only our tags: " + html.match(/<[a-z]+/gi));
+  assert.ok(!/<img|<(?!\/?(h3|p|details|summary|a|pre|span)\b)[a-z]/i.test(html), "only our tags: " + html.match(/<[a-z]+/gi));
   assert.ok(html.includes('href="blob:y#page=1"'), "user PDFs link to their blob page");
-  onlyOurTags(QT.renderAnswer("<script>x</script> 5 drops [1]", {cite: () => "a.pdf#page=1"}).html.replace(/<span class="see-source" title="[^"]*">/g, "<em>").replace(/<\/span>/g, "</em>"));
+  onlyOurTags(QT.renderAnswer("<script>x</script> 5 drops [1]", {cite: () => "a.pdf#page=1"}).html.replace(LABEL, "").replace(/<span class="see-source" title="[^"]*">/g, "<em>").replace(/<\/span>/g, "</em>"));
 });
 await test("retrieval: for amount questions, passages with dose figures rank higher (the drops table above its prose)", () => {
   const rank = (q, opt) => R.scoreAll(ix2, q, opt).map(([, c]) => c);
@@ -411,14 +444,27 @@ await test("retrieval: the water questions put the kit bleach / boiling notes fi
     assert.ok(hits.some(h => h.f === "kit-note-water-bleach.txt" && /WA DoH table/.test(h.p)), q + ": " + hits.map(h => `${h.f}#${h.p}`).join("; "));
   }
 });
-await test("page: Ask the Manuals renders the answer and the sources with quote.js; PR 15/17 figure matching is gone", () => {
+await test("page: Ask the Manuals renders the passages first, then the AI summary, with quote.js; PR 15/17 figure matching is gone", () => {
   const h = readPage("www/docs/index.html"), js = readPage("www/docs/rag.js");
-  assert.ok(h.indexOf('<div id="answer"') < h.indexOf('<div id="sources"'), "answer, then the sources word for word");
+  assert.equal(h.split('<div id="result"').length, 2, "one result area; quote.js lays out the passages and the summary");
+  assert.ok(!h.includes('id="answer"') && !h.includes('id="sources"') && !h.includes('id="srcH"'), "no second layout in the page");
+  assert.match(h, /The passages the search finds are shown first, word for word/);
+  assert.match(h, /labelled as an AI summary: it can be wrong, so rely on the passages/);
   assert.ok(!h.includes('id="exact"'));
   assert.match(js, /from "\.\/quote\.js"/);
-  assert.match(js, /\$\("sources"\)\.innerHTML = renderSources\(hits, title, where, srcLink\)/);
-  assert.ok(js.indexOf('$("sources").innerHTML') < js.indexOf('$("searchOnly").checked'), "shown in search-only mode too, before the AI answers");
-  assert.match(js, /renderAnswer\(txt, \{cite, finish\}\)/);
+  assert.match(js, /\$\("result"\)\.innerHTML = renderResult\(hits, title, where, srcLink\)/);
+  assert.ok(js.indexOf('$("result").innerHTML') < js.indexOf('$("searchOnly").checked'), "shown in search-only mode too, before the AI answers");
+  assert.ok(js.indexOf('$("result").innerHTML') < js.indexOf("fetch(LLM"), "the passages are on screen before the AI is asked");
+  assert.match(js, /out\.innerHTML = renderAnswer\(txt, \{cite, finish\}\)\.html;/, "an empty answer goes through renderAnswer too");
+  assert.match(js, /catch\(err\)\{ out\.innerHTML = renderAnswer\("", \{error: String\(err\)\}\)\.html; \}/, "an AI error is shown in the summary box only");
+  assert.doesNotMatch(js.slice(js.indexOf("fetch(LLM")), /\$\("result"\)/, "nothing after the AI call touches the passages");
+  assert.match(js, /import \{[^}]*srcLink, where[^}]*\} from "\.\/quote\.js"/, "one link / page helper, shared with the eval");
+  // One live region, the summary box (quote.js), busy while it streams; the passages are not a live region.
+  assert.doesNotMatch(h, /aria-live/, "the result area is not live: it would read out every passage");
+  assert.equal((QT.renderResult([{f: "a.txt", p: 1, t: "x"}], title, where, link).match(/aria-live/g) || []).length, 1, "only the summary box is live");
+  assert.ok(js.indexOf('out.setAttribute("aria-busy", "true")') >= 0 && js.indexOf('out.setAttribute("aria-busy", "true")') < js.indexOf("fetch(LLM"), "busy before streaming");
+  assert.match(js, /finally \{ out\.removeAttribute\("aria-busy"\); \}/, "and not busy once done, whatever happened");
+  assert.match(readPage("www/style.css"), /\.result \.answer:empty\{display:none\}/, "no empty summary box in search-only mode");
   assert.match(js, /buildMessages\(q, hits, title, where\)/);
   assert.ok(!fs.existsSync(path.join(ROOT, "www/docs/exact.js")) && !fs.existsSync(path.join(ROOT, "www/docs/dose.js")) && !fs.existsSync(path.join(ROOT, "www/medicine.js")));
   for (const f of ["www/docs/rag.js", "www/docs/retrieve.js", "www/docs/quote.js", "www/chat/chat.js", "tools/llm_eval.mjs"])
@@ -457,7 +503,7 @@ await test("notice on Ask the Manuals, next to the answer (visible before and af
   const h = page("www/docs/index.html");
   assert.equal(h.split(box("sources")).length, 2);
   const i = h.indexOf(box("sources"));
-  assert.ok(i > h.indexOf('<form id="f"') && i < h.indexOf('<div id="answer"'), "between the question box and the answer");
+  assert.ok(i > h.indexOf('<form id="f"') && i < h.indexOf('<div id="result"'), "between the question box and the result");
   assert.doesNotMatch(h.slice(h.indexOf("ai-notice") - 200, i), /<details/, "not inside a collapsible");
 });
 await test("notice on the kit home page; the Chat tile opens the kit chat page", () => {
@@ -490,7 +536,7 @@ await test("answers: a trailing citation-only line is dropped, citations inside 
   assert.equal(R.tidyAnswer("[1] says boil it."), "[1] says boil it.");
   assert.equal(R.tidyAnswer("[1][4]"), "\n", "an answer of citations only is empty (rag-boil-altitude: \"[1][4]\", then stop)");
   assert.equal(R.tidyAnswer("[1][4] Boil it for longer higher up."), "[1][4] Boil it for longer higher up.");
-  assert.equal(QT.renderAnswer("[1][4]").html, `<p>${QT.EMPTY.replace(/"/g, "&quot;")}</p>`, "shown as no answer, not as \"[1][4]\"");
+  assert.equal(QT.renderAnswer("[1][4]").html, LABEL + EMPTY, "shown as no answer, not as \"[1][4]\"");
   assert.match(page("www/docs/quote.js"), /tidyAnswer\(String\(text/);
 });
 await test("chat: kit system prompt and history trimming", () => {

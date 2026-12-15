@@ -230,20 +230,28 @@ passages), sends the top 6 sources to the local model, each with the next passag
 split across two passages; all sources together are sized to the context the AI runs with (llama.cpp `/props`, else `models.json`): ~4,750
 characters at 4096, 9,000 at 8192 and up), and tells it to answer only the question asked, only from these sources, citing
 [n], and never to write a number or amount itself.
-**Figures come only from the sources, word for word** (`www/docs/quote.js`). Under the answer, *Sources, word for
-word* shows each source sent to the AI as a whole passage, copied from the index unchanged and escaped, with a
-link to its PDF page. Boxes that hold a figure, and every kit note, are open. Every number with a unit in the AI's
-answer, in digits or in words ("5 drops", "one minute", "two teaspoons", "60%"), is replaced by *[see source]*.
+**The source passages come first; the AI's answer is only a labelled summary** (`www/docs/quote.js`). As soon as
+the search finishes, before the AI is asked, *From the manuals, word for word* shows each source sent to the AI as
+a whole passage, copied from the index unchanged and escaped, headed by its citation number, document and page
+(or kit note section), linked to the source, and all open. These passages are the answer. Under them, the AI's
+text is shown in its own box, labelled *AI summary of the passages above. It can be wrong or leave things out:
+rely on the passages.* A wrong, garbled, empty or cut-off summary, a refusal, or an AI that cannot be reached only
+changes that box: the passages above it stay as they are (also in *search only* mode, where the AI is not asked).
+Retrieval finds the right passages (39 of 39 manuals cases in the live eval), but a 4B model's wording of them is
+not reliable enough for first aid, gas leaks or doses, so the page does not depend on it.
+**Figures come only from the sources, word for word.** Every number with a unit in the AI's
+summary, in digits or in words ("5 drops", "one minute", "two teaspoons", "60%"), is replaced by *[see source]*.
 The only numbers kept are 000, 13 11 26 (Poisons) and 1800 022 222 (Healthdirect). Counts keep their noun ("30
 compressions" becomes "[see source] compressions"). A small model paraphrasing a dosing table mixes rows,
 converts units and invents amounts, so no figure the model writes reaches the reader. Medicine questions take the
-same path. A fixed caveat above the boxes says the AI can make mistakes and points to the PDFs, the Library and
-000. If no passage matches, the page says so and does not ask the AI. An empty answer, or one cut off at the
-token limit, is labelled as such. For amount questions, retrieval ranks passages holding dose figures higher, so
+same path. A fixed caveat above the passages says they are the answer, the summary can be wrong, and to check
+each amount fits the situation; with it is the medicine pointer (packet or label, pharmacist, Healthdirect, 000).
+If no passage matches, the page says so and does not ask the AI. An empty summary, or one cut off at the token
+limit, is labelled as such. For amount questions, retrieval ranks passages holding dose figures higher, so
 a table outranks the prose around it.
 Answers render a small, safe markdown subset (`www/md.js`: bold, italics, lists, headings, code; model output
-is escaped first, and the only links are the [n] citations, each opening the exact PDF page). A notice next to
-the answer says the AI can make mistakes and to cross-check the linked sources.
+is escaped first, and the only links are the [n] citations, each opening the exact PDF page). A notice above the
+result says the AI can make mistakes and to cross-check the linked sources.
 Seeded with: FM 21-76 US Army Survival Manual; FM 4-25.11 First Aid (2002); USMC Wilderness Medicine Course;
 Ready.gov/FEMA "Are You Ready?"; Washington State DoH "Purifying Water During an Emergency"; and the kit notes in
 `www/docs/notes/`:
@@ -291,8 +299,9 @@ replayed against the labels on every pull request with no model, and CI fails if
 * **Live eval**: the manual `llm-eval` workflow (Actions → llm-eval → Run workflow). It uses Qwen3 4B on the
   runner's CPU, temperature 0, seed 42, 3 runs per case, takes a couple of hours, and saves the report as an
   artifact.
-* **Release gate**: no case that was reliable in the baseline may now fail, no model-written figure may reach the
-  reader, and search must not get worse.
+* **Release gate**: every Ask the Manuals answer shows its source passages first, whole and cited (also when the
+  AI gave no answer), no case that was reliable in the baseline may now fail, no model-written figure may reach
+  the reader, and search must not get worse.
 
 How to run, label, start the manual eval and make the baseline: [eval/README.md](eval/README.md).
 
@@ -366,7 +375,8 @@ The full disclaimer (not professional advice, AI mistakes, dated content, no war
   sent, disabled when opened from another host). `start.bat` itself was not run.
 * Ask the Manuals rendering (`tests/test_kit_js.mjs`, offline, in CI): figure stripping (digits and words,
   the three kept numbers, counts keep their noun), no figure outside a quote box, citations only to sources that
-  were sent, whole passages in the boxes, and empty or cut-off answers.
+  were sent, whole passages in the boxes, all open and above the labelled AI summary whatever the summary is
+  (wrong, garbled, empty, cut off, refused, AI unreachable), and empty or cut-off answers.
 * Manuals index (`tests/test_build_index.py`): superseded passages are dropped at build time; kit notes stay
   whole, dated, sourced and marked for review.
 * LLM eval (`tests/test_llm_eval.mjs`, offline, in CI):

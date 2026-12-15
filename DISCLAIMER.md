@@ -19,9 +19,10 @@ The bundled AI models are small, run offline, and can be confidently wrong: they
 amounts, or leave out steps. Always open and read the cited source. Sources can also be wrong or out of date,
 but they are more reliable than the AI alone.
 
-* **Never** take a medication dose from the AI. In Ask the Manuals, the *From the sources (exact wording)*
-  box quotes doses word for word from the manual, not from the AI. Any dose in an AI reply, including Chat,
-  may be wrong. Always check against the packet, a pharmacist or a doctor.
+* **Never** take a medication dose from the AI. In Ask the Manuals, the passages under *From the manuals,
+  word for word* quote doses word for word from the manual, not from the AI; the AI's text under them is only a
+  labelled summary. Any dose in an AI reply, including Chat, may be wrong. Always check against the packet, a
+  pharmacist or a doctor.
 * **Never** use the AI (or any photo app) to decide that a wild plant or mushroom is safe to eat.
 
 ## Content can be dated, foreign or incomplete

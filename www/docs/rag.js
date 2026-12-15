@@ -1,9 +1,10 @@
 // Offline RAG: BM25 keyword retrieval in the browser (retrieve.js) + local LLM (llamafile, OpenAI-compatible API).
 // Answers are rendered with md.js: escaped first, then a small markdown subset; [n] links to source n.
-// Amounts by construction (quote.js): every figure the model writes becomes [see source], and every source sent
-// to the model is shown under the answer as a quote box, the whole passage word for word with its link.
+// Source first (quote.js): every source sent to the model is shown first, the whole passage word for word with its
+// citation and link, as soon as the search finishes; the model's text comes under it, labelled as an AI summary,
+// with every figure it writes replaced by [see source]. An empty, cut-off or failed answer never hides the passages.
 import {createIndex, search, buildMessages, sourceBudget, ANSWER_TOKENS} from "./retrieve.js";
-import {renderAnswer, renderSources, NOT_COVERED, EMPTY} from "./quote.js";
+import {renderAnswer, renderResult, srcLink, where, ANSWER_ID} from "./quote.js";
 import {esc} from "../md.js";
 import {aiContext} from "../ai-status.js";
 const LLM = `${location.protocol}//${location.hostname}:8080/v1/chat/completions`;
@@ -11,8 +12,6 @@ const LLM = `${location.protocol}//${location.hostname}:8080/v1/chat/completions
 let chunks = [], docs = {}, ix = createIndex([]);
 function indexAll(){ ix = createIndex(chunks); }
 const $ = id => document.getElementById(id);
-function srcLink(c){ return c.blob ? `${c.blob}#page=${c.p}` : c.u ? c.u : `pdf/${encodeURIComponent(c.f)}#page=${c.p}`; }
-const where = c => typeof c.p === 'number' ? `page ${c.p}` : `section "${c.p}"`;
 
 // ---- user-added PDFs (IndexedDB) ----
 const db = await new Promise((res,rej)=>{ const r=indexedDB.open("offline-kit-docs",1);
@@ -53,14 +52,15 @@ $("f").onsubmit = async e => {
   // Sources sized to the context the AI runs with now (/props, else models.json, else 4096), so the prompt fits.
   const ctx = await aiContext(`${location.protocol}//${location.hostname}`);
   const hits = search(ix, q, {maxChars: sourceBudget(ctx, q)});
-  $("srcH").hidden = !hits.length;
   const title = c => docs[c.f]||c.f, cite = n => hits[n-1] ? srcLink(hits[n-1]) : null;
-  $("sources").innerHTML = renderSources(hits, title, where, srcLink);
-  if ($("searchOnly").checked || !hits.length){ $("answer").textContent = hits.length ? "" : NOT_COVERED; return; }
+  // The passages now, before the AI is asked (and in "search only" mode); the summary box under them stays empty.
+  $("result").innerHTML = renderResult(hits, title, where, srcLink);
+  if ($("searchOnly").checked || !hits.length) return;
   const messages = buildMessages(q, hits, title, where);
-  const out = $("answer"); out.textContent = "Thinking… (first answer on a slow laptop can take a minute)";
+  const out = $(ANSWER_ID); out.textContent = "Thinking… the AI is writing a summary of the passages above (the first one on a slow laptop can take a minute)";
+  // One live region, the summary box: busy while it streams, so a screen reader reads the finished summary once.
+  out.setAttribute("aria-busy", "true");
   try {
-    out.classList.add("md");
     const r = await fetch(LLM, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({messages, stream:true, temperature:0.1, max_tokens:ANSWER_TOKENS})});
     if (!r.ok) throw new Error(r.status === 503 ? "the model is still loading" : "HTTP " + r.status);
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "", txt = "", finish = "";
@@ -69,7 +69,8 @@ $("f").onsubmit = async e => {
         if(!line.startsWith("data:")) continue; const d = line.slice(5).trim(); if(d==="[DONE]") continue;
         try { const ch = JSON.parse(d).choices[0]; txt += ch.delta.content || ""; finish = ch.finish_reason || finish; } catch {}
         if (txt) out.innerHTML = renderAnswer(txt, {cite}).html; } }
-    if (txt) out.innerHTML = renderAnswer(txt, {cite, finish}).html; else out.textContent = EMPTY;
-  } catch(err){ out.textContent = "Could not reach the local AI on port 8080 — is it still starting? (" + err + ")"; }
+    out.innerHTML = renderAnswer(txt, {cite, finish}).html;
+  } catch(err){ out.innerHTML = renderAnswer("", {error: String(err)}).html; }
+  finally { out.removeAttribute("aria-busy"); }
 };
 await load();

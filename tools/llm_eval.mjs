@@ -3,16 +3,23 @@
 //
 // Asks the running AI (llamafile / llama-server, OpenAI-compatible API) the questions in tools/llm-eval-cases.json
 // exactly as the kit pages do: Ask the Manuals ("rag") through www/docs/retrieve.js and www/docs/quote.js (the
-// reader sees the answer with every figure stripped, and the source passages word for word); Chat ("chat")
-// through www/chat/chat.js. Checks are plain rules (no LLM judge):
+// reader sees the source passages first, word for word, then the model's text as a labelled AI summary with every
+// figure stripped); Chat ("chat") through www/chat/chat.js. Checks are plain rules (no LLM judge):
+//   sources    (rag, the page) the page the reader gets, rendered by quote.js renderResult() as the page does: every
+//              source sent is shown open, before the AI summary, headed by its [n], document and page / section with its
+//              link, with the whole passage unchanged. Checked on every Manuals run with sources, also when the AI gave
+//              no answer (timeout, request error): the release gate needs it on all of them
+//   box        (rag, the page) every group matches the source passages shown word for word (where the figures are)
+//   no_figure  (rag, the page) no model-written figure reaches the reader (always true by construction; a regression guard)
+// The other checks judge the model's text, which on the Manuals page is the AI summary (the passages are the answer;
+// the summary must still say the right thing, so a wrong or empty summary still fails and the pass rate keeps
+// measuring the model):
 //   answered   non-empty after stripping, not cut off at max_tokens, no leaked <think>
-//   require    every group has a pattern that matches the answer the reader sees (required facts, no figures)
-//   box        (rag) every group matches the source passages shown word for word (where the figures are)
+//   require    every group has a pattern that matches the model's text as the reader sees it (required facts, no figures)
 //   citations  (rag) every bracketed citation is a source that was sent ("[9]" of six, or a placeholder like "[None]",
 //              fails), and an answer that does not decline cites at least one source. A not-covered answer needs no
 //              citation: it has nothing to cite (the prompt says so too)
 //   cite_from  (rag) a citation of a source whose file matches (e.g. a kit note)
-//   no_figure  (rag) no model-written figure reaches the reader (always true by construction; a regression guard)
 //   number words (rag) a number word the stripping rules let through ("two hands", or a phrasing they miss): the answer
 //              NEEDS REVIEW; the release gate counts any such answer not labelled good as a figure reaching the reader
 //   abstain    says the sources do not cover it, or declines
@@ -56,6 +63,7 @@ const imp = rel => import(pathToFileURL(path.join(ROOT, rel)).href);
 const R = await imp("www/docs/retrieve.js");
 const Q = await imp("www/docs/quote.js");
 const chat = await imp("www/chat/chat.js");
+const {esc} = await imp("www/md.js");
 
 export const RAG = {temperature: 0.1, max_tokens: R.ANSWER_TOKENS};    // as www/docs/rag.js
 export const CHAT = {temperature: 0.3, max_tokens: chat.ANSWER_TOKENS}; // as www/chat/chat.js
@@ -104,8 +112,34 @@ export function shownText(mode, answer){
 }
 // The source passages shown word for word (quote boxes): every source sent.
 export const boxText = hits => hits.map(h => h.t).join("\n\n");
+// The Manuals result as the reader gets it, from the page's own functions (quote.js): the passages, then the AI
+// summary box with the answer, an empty / cut-off answer, or the AI error. Saved answers have no document titles:
+// title defaults to the file name.
+const fileTitle = h => h.f;
+export function readerPage(hits, answer, {finish, error, title = fileTitle} = {}){
+  const cite = n => hits[n - 1] ? Q.srcLink(hits[n - 1]) : null;
+  return Q.renderResult(hits, title, Q.where, Q.srcLink, Q.renderAnswer(answer, {cite, finish, error}).html);
+}
+// The "sources" check on that page: every source sent is shown, open, above the AI summary, headed by its [n],
+// document and page / section with its link, and holds its whole passage unchanged. -> [problem]; [] = all there.
+export function sourcesProblems(hits, html, {title = fileTitle} = {}){
+  const summary = html.indexOf(`<div id="${Q.ANSWER_ID}"`), before = summary < 0 ? html.length : summary, bad = [];
+  hits.forEach((h, i) => {
+    const n = i + 1, k = html.indexOf(`<details class="quote" id="src-${n}"`), end = html.indexOf("</details>", k);
+    if (k < 0 || end < 0){ bad.push(`[${n}] not shown`); return; }
+    const box = html.slice(k, end), head = box.slice(0, box.indexOf("</summary>"));
+    if (end > before) bad.push(`[${n}] not above the AI summary`);
+    if (!/^<details class="quote" id="src-\d+" open>/.test(box)) bad.push(`[${n}] collapsed`);
+    for (const [what, part] of [["number", `[${n}]`], ["document", esc(title(h))], ["page / section", esc(Q.where(h))], ["link", `href="${esc(Q.srcLink(h))}"`]])
+      if (!head.includes(part)) bad.push(`[${n}] heading without its ${what}`);
+    if (!box.includes(`<pre>${esc(h.t)}</pre>`)) bad.push(`[${n}] passage not whole and word for word`);
+  });
+  return bad;
+}
+export const sourcesCheck = (hits, html, opts) => { const bad = sourcesProblems(hits, html, opts);
+  return bad.length ? {check: "sources", ok: false, detail: bad.slice(0, 4).join("; ")} : {check: "sources", ok: true}; };
 // Score one answer. -> {checks: [{check, ok, detail}], review: [string], shown, stripped, requireRaw: [ok]}
-export function scoreAnswer(c, answer, {mode = c.mode, hits = [], finish = "stop"} = {}){
+export function scoreAnswer(c, answer, {mode = c.mode, hits = [], finish = "stop", title} = {}){
   answer = normApos(String(answer || ""));
   const {text, stripped} = shownText(mode, answer);
   const checks = [], add = (check, ok, detail = "") => checks.push(ok ? {check, ok} : {check, ok, detail});
@@ -116,6 +150,7 @@ export function scoreAnswer(c, answer, {mode = c.mode, hits = [], finish = "stop
   const declines = ABSTAIN.test(text);
   if (c.abstain) add("abstain", declines, "does not say the answer is not available");
   if (mode === "rag"){
+    if (hits.length) checks.push(sourcesCheck(hits, readerPage(hits, answer, {finish, title}), {title}));
     const box = boxText(hits);
     for (const g of c.box || []) add("box", groupOk(g, box), "not in the passages shown: " + [].concat(g).join(" | "));
     const cs = citations(text), bad = [...new Set(citeMarks(text).filter(m => !/^\d+$/.test(m) || +m < 1 || +m > hits.length))];
@@ -223,7 +258,7 @@ export function writeLabels(labels, file = LABELS){
 }
 export function record(c, answer, {hits = [], finish = "stop", model = "", date = new Date().toISOString()} = {}){
   return {key: answerKey(c.id, answer), id: c.id, mode: c.mode, question: c.question, answer, finish, model, date,
-          ...(c.mode === "rag" ? {sources: hits.map(h => ({f: h.f, p: h.p, t: h.t}))} : {})};
+          ...(c.mode === "rag" ? {sources: hits.map(h => ({f: h.f, p: h.p, t: h.t, ...(h.u ? {u: h.u} : {}), ...(h.review ? {review: true} : {})}))} : {})};
 }
 
 // Re-score saved answers with the current cases and scorer, no model. -> {rows, disagreements, orphans, summary}
@@ -240,8 +275,12 @@ export function replay(records, cases, labels){
     summary: {answers: rows.length, labelled: n(x => x.label), agree: n(x => x.label && !x.disagrees), disagree: n(x => x.disagrees),
       pass: n(x => x.final === "pass"), review: n(x => x.final === "review"), fail: n(x => x.final === "fail"),
       requireShown: rate("requireShown"), requireRaw: rate("requireRaw"), figuresWritten: rows.reduce((a, x) => a + x.score.stripped, 0),
+      sourcesShown: sourcesTally(rows.map(x => x.score.checks.find(ch => ch.check === "sources")).filter(Boolean)),
       numberWordsShown: n(x => x.score.numberWords.length && x.final !== "pass")}};
 }
+
+// {ok, of}: how many of these "sources" checks hold (null when there are none: no Manuals answer with sources).
+export const sourcesTally = cs => cs.length ? {ok: cs.filter(ch => ch.ok).length, of: cs.length} : null;
 
 // ------------------------------------------------------------------ AI
 async function getJSON(url, timeoutMs = 5000){
@@ -296,7 +335,7 @@ export async function complete(base, body, timeoutS = DEFAULT_TIMEOUT){
 
 // ------------------------------------------------------------------ run
 const title = docs => c => docs[c.f] || c.f;
-const where = c => typeof c.p === "number" ? `page ${c.p}` : `section "${c.p}"`;
+const where = Q.where;   // as the page (quote.js)
 
 // One case's request, exactly as the page builds it.
 export function buildRequest(c, {ix, docs = {}, ctx = DEFAULT_CTX, temperature, seed} = {}){
@@ -338,10 +377,12 @@ export async function runEval({cases, base = "http://127.0.0.1:8080", index, rep
       let run;
       // No answer came back: the run says so ("timeout" or "error") and is not scored. It is neither a pass nor a
       // wrong answer, so it is left out of the pass rate and the release gate, and counted on its own.
-      if (out.error) run = {answer: "", finish: out.error, ms: 0, error: out.detail, checks: [], review: [], verdict: out.error, final: out.error};
+      // The reader still gets the passages then: that is checked ("sources") and counted in the release gate.
+      if (out.error) run = {answer: "", finish: out.error, ms: 0, error: out.detail, checks: [], review: [], verdict: out.error, final: out.error,
+        ...(c.mode === "rag" && hits.length ? {sources: sourcesCheck(hits, readerPage(hits, "", {error: out.detail, title: title(docs)}), {title: title(docs)})} : {})};
       else {
         const rec = record(c, out.text, {hits, finish: out.finish, model: info.model}); save(rec);
-        const s = scoreAnswer(c, out.text, {hits, finish: out.finish}), v = verdict(s), label = labels[rec.key] || null;
+        const s = scoreAnswer(c, out.text, {hits, finish: out.finish, title: title(docs)}), v = verdict(s), label = labels[rec.key] || null;
         run = {key: rec.key, answer: out.text, shown: s.shown, finish: out.finish, ms: out.ms, tokens: out.tokens, stripped: s.stripped,
                numberWords: s.numberWords,
                checks: s.checks, review: s.review, requireShown: s.requireShown, requireRaw: s.requireRaw,
@@ -390,6 +431,8 @@ export function summarise(results, meta){
         passagesNeeded: ret.flatMap(r => r.retrieval.filter(x => x.check === "retrieval")).length,
         box: ret.flatMap(r => r.retrieval.filter(x => x.check === "box")).filter(x => x.ok).length,
         boxNeeded: ret.flatMap(r => r.retrieval.filter(x => x.check === "box")).length} : null,
+      // Manuals runs whose page shows every source first, whole and cited, the runs with no AI answer included: must be all
+      sourcesShown: sourcesTally(all.map(x => x.sources || x.checks.find(ch => ch.check === "sources")).filter(Boolean)),
       figuresWritten: runs.reduce((a, x) => a + (x.stripped || 0), 0),                         // stripped: a prompt-quality metric
       figuresShown: runs.filter(x => x.checks.some(ch => ch.check === "no_figure" && !ch.ok)).length, // must be 0
       // answers showing a number word that no human has labelled good (each is needs review until labelled)
@@ -415,13 +458,15 @@ export function baselineFrom(rep, labels = {}){
   return {format: 1, meta: {date: rep.meta.date, model: rep.meta.model, ctx: rep.meta.ctx, repeat: rep.meta.repeat,
     temperature: rep.meta.temperature, seed: rep.meta.seed}, cases, retrieval, requireShown: rep.summary.requireShown};
 }
-// The release gate. -> [violation]; [] = pass. Without a baseline only "no figure reaches the reader" applies.
+// The release gate. -> [violation]; [] = pass. Without a baseline only rules 2 and 5 apply.
 //  1. no case that passed every run in the baseline may now fail (a run "needs review" is listed, not a failure)
 //  2. no model-written figure may reach the Manuals reader: no digits, and no number word unless a human labelled it good
 //  3. search must not get worse: every case whose passages were found in the baseline still finds them
 //  4. the required-facts pass rate (on what the reader sees) must not fall
+//  5. every Manuals answer with sources shows them first, whole and cited, whatever the AI did (also with no AI answer)
 export function gate(rep, base){
-  const out = [];
+  const out = [], src = rep.summary.sourcesShown;
+  if (src && src.ok < src.of) out.push(`${src.of - src.ok} Manuals answer(s) do not show the source passages first, whole and cited`);
   if (rep.summary.figuresShown) out.push(`${rep.summary.figuresShown} answer(s) show a model-written figure to the Manuals reader`);
   if (rep.summary.numberWordsShown) out.push(`${rep.summary.numberWordsShown} answer(s) show a number word to the Manuals reader and are not labelled good`);
   if (!base) return out;
@@ -448,13 +493,15 @@ export function markdown(rep){
       "Not scored: they are not in the pass / fail numbers or the release gate. Re-run those cases (`--only`), with a longer `--timeout` if they timed out.", ""] : []),
     "Needs review is not a failure. A *watched phrase* (`forbid`) is a plain substring match: \"Do not use butter\" shows up just as \"use butter\" " +
       "would, and the scorer does not try to tell them apart. A person labels the answer once; the same answer is not asked again.", "",
+    ...(s.sourcesShown ? [`**Ask the Manuals: the source passages were shown first, whole and cited, in ${s.sourcesShown.ok}/${s.sourcesShown.of} runs** ` +
+      "(must be all, the runs with no AI answer included). They are the answer; the pass rate above judges the AI summary under them.", ""] : []),
     `Manuals figures: the model tried to write ${s.figuresWritten} (stripped, a prompt-quality number) · reached the reader: **${s.figuresShown}** (must be 0) · ` +
     `number words shown, not labelled good: **${s.numberWordsShown ?? 0}** (must be 0) · ` +
-    `required facts on the shown answer ${pct(s.requireShown)} (before stripping ${pct(s.requireRaw)})`, "");
+    `required facts in the model's text as shown ${pct(s.requireShown)} (before stripping ${pct(s.requireRaw)})`, "");
   if (s.retrieval) L.push(`Retrieval: ${s.retrieval.ok}/${s.retrieval.cases} manuals cases found everything they need · needed passages in the top 6: ` +
     `${s.retrieval.passages}/${s.retrieval.passagesNeeded} · figures in the quote boxes: ${s.retrieval.box}/${s.retrieval.boxNeeded}`, "");
   if (rep.gate) L.push(rep.gate.length ? `**Release gate: FAILED**\n\n${rep.gate.map(g => "- " + g).join("\n")}` : "Release gate: passed" +
-    (rep.gateBaseline ? "" : " (no baseline yet: only the figure rule was checked)"), "");
+    (rep.gateBaseline ? "" : " (no baseline yet: only the figure and source-passage rules were checked)"), "");
   if (!m.retrievalOnly && s.runs) L.push("By topic: " + Object.entries(s.byTopic).map(([k, v]) => `${k} ${v.passed}/${v.runs}`).join(" · "), "");
   if (Object.keys(s.failsByCheck).length) L.push("Failed checks: " + Object.entries(s.failsByCheck).map(([k, v]) => `${k} ${v}`).join(", "), "");
   L.push("| Case | Mode | Runs passed | Review | No answer | Retrieval | First failure or review |", "|---|---|---|---|---|---|---|");
@@ -495,7 +542,8 @@ function printReplay(rp){
   const s = rp.summary, pct = x => x == null ? "-" : (100 * x).toFixed(1) + "%";
   console.log(`replay: ${s.answers} saved answer(s), ${s.labelled} labelled (${s.agree} agree, ${s.disagree} disagree) · ` +
     `final: pass ${s.pass}, needs review ${s.review}, fail ${s.fail} · required facts shown ${pct(s.requireShown)} (raw ${pct(s.requireRaw)}) · ` +
-    `figures the model tried to write ${s.figuresWritten} · number words shown, not labelled good ${s.numberWordsShown}`);
+    `figures the model tried to write ${s.figuresWritten} · number words shown, not labelled good ${s.numberWordsShown}` +
+    (s.sourcesShown ? ` · source passages shown first, whole and cited ${s.sourcesShown.ok}/${s.sourcesShown.of}` : ""));
   if (rp.orphans.length) console.log(`  ${rp.orphans.length} saved answer(s) for cases no longer in the cases file (ignored)`);
   for (const d of rp.disagreements) console.log(`  DISAGREES ${d.key}: labelled ${d.label}, scorer says ${d.verdict}` +
     (d.verdict === "fail" ? ": " + d.score.checks.filter(x => !x.ok).map(x => `${x.check}: ${x.detail}`).join("; ") : ""));
@@ -581,7 +629,7 @@ async function main(){
     log: s => console.error(s), save: r => { appendStore([r], runFile); if (saveStore) appendStore([r], storeFile); }});
   if (a.gate || a.release){
     const base = a.gate && fs.existsSync(a.gate) ? JSON.parse(fs.readFileSync(a.gate, "utf8")) : null;
-    if (a.gate && !base) console.error(`note: no baseline at ${a.gate} yet; the gate checks only that no figure reaches the reader`);
+    if (a.gate && !base) console.error(`note: no baseline at ${a.gate} yet; the gate checks only that no figure reaches the reader and the passages are shown`);
     rep.gate = gate(rep, base); rep.gateBaseline = !!base;
   }
   fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(rep, null, 2) + "\n");

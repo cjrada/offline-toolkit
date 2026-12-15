@@ -1,31 +1,41 @@
-// Ask the Manuals: amounts by construction. No dependencies besides md.js / retrieve.js; tests run it under node.
+// Ask the Manuals: the source passages first, the AI's answer only as a labelled summary under them.
+// No dependencies besides md.js / retrieve.js; tests and the eval (tools/llm_eval.mjs) run it under node.
 //
-// A 4B model garbles numbers when it paraphrases a dosing table, and no checker of its free text stays simple
-// (PR 15's figure matching and PR 17's age-band guard both became edge-case mazes). So on this page:
-//   1. stripFigures(): every number in the model's answer, with its unit ("5 drops", "one full minute", "10%",
-//      "1/2 gallon", "30:2", "112"), becomes [see source]. The only numbers kept are the fixed Australian
-//      emergency numbers 000, 13 11 26 (Poisons) and 1800 022 222 (Healthdirect), the [n] citations and
-//      list numbering. Nothing is compared with the sources: every figure goes.
-//   2. renderSources(): every source sent to the model is shown as a quote box: the WHOLE passage, word for
-//      word (table rows with their heading, notes and warnings), escaped, with a link to the source page.
+// Retrieval finds the right passages; a 4B model's wording of them is not reliable enough for first aid, gas leaks
+// or doses (refusals without a referral, garbled output, loose paraphrase). So the page is built from the source out:
+//   1. renderSources(): every source sent to the model, the WHOLE passage word for word (table rows with their
+//      heading, notes and warnings), escaped, each headed with its citation number, document and page / section,
+//      linked to the source, and all open. They come first, as soon as retrieval finishes, and they are the answer.
 //      No excerpt picking: a cut-down excerpt is how a "Not for children under 6" line gets lost.
-//   3. Fixed wording only for the caveat and the "nothing matched" message.
-// So every figure the reader sees on this page is the source's own, inside a quote box, and the count of
-// figures the model tried to write is a prompt-quality number (the eval reports it), not a failure.
-// Medicine doses take the same path: the passages, word for word, with the fixed caveat. Chat is not changed.
+//   2. renderAnswer(): the model's text, under a fixed label saying it is an AI summary of the passages above and may
+//      be wrong. stripFigures() turns every number it writes, with its unit ("5 drops", "one full minute", "10%",
+//      "1/2 gallon", "30:2", "112"), into [see source]; kept are only 000, 13 11 26 (Poisons), 1800 022 222
+//      (Healthdirect), the [n] citations and list numbering. An empty, cut-off or failed answer says so in that
+//      same box: nothing the model does (or fails to do) touches the passages above it.
+//   3. renderResult(): the page's whole result, passages then summary, so the page and the eval show the same thing.
+// So every figure the reader sees on this page is the source's own, and the count of figures the model tried to
+// write is a prompt-quality number (the eval reports it), not a failure. Chat is not changed.
 import {renderMarkdown, esc} from "../md.js";
-import {tidyAnswer, isNote} from "./retrieve.js";
+import {tidyAnswer} from "./retrieve.js";
 
 export const SEE_SOURCE = "[see source]";
 export const NOT_COVERED = "Nothing in the manuals matched. Try other words, or search the Library (Kiwix).";
-export const EMPTY = "The AI returned no answer. Try again, or tick \"search only\" and read the sources.";
-export const CUT_OFF = "The answer was cut off. Read the source passages below.";
-export const CAVEAT = "The AI does not write amounts on this page: where it left one out you see " + SEE_SOURCE + ". " +
-  "Every amount is shown in the source passages below, word for word, with the conditions and warnings printed with it. " +
-  "Check that it fits your situation (product strength, amount of water, the person's age and weight) and open the source to read it in full.";
+export const SOURCES_HEADING = "From the manuals, word for word";
+export const CAVEAT = "These are the passages the search found, copied word for word, each with its document and page. Read them: " +
+  "they are the answer, and the AI summary under them can be wrong. Every amount here is the source's own, with the conditions and " +
+  "warnings printed with it. Check that it fits your situation (product strength, amount of water, the person's age and weight) " +
+  "and open the source to read it in full.";
+export const SUMMARY_LABEL = "AI summary of the passages above. It can be wrong or leave things out: rely on the passages. " +
+  "The AI writes no amounts here: " + SEE_SOURCE + " marks where the passages give one.";
+export const EMPTY = "The AI returned no summary. The source passages above are the answer: read them.";
+export const CUT_OFF = "The summary was cut off. Read the source passages above.";
+export const NO_AI = "Could not reach the local AI, so there is no summary (is it still starting?). The source passages above are the answer: read them.";
 export const POINTER = "For medicine doses, follow the instructions on the packet or label, or ask a pharmacist or Healthdirect " +
   "(1800 022 222). In an emergency, or if too much may have been taken, call 000 (Poisons Information Centre 13 11 26).";
 export const REVIEW_TAG = "kit note, awaiting review";
+// Where a passage is in its source, and the link that opens it (a user-added PDF: its blob URL; a kit note: its file).
+export const where = c => typeof c.p === "number" ? `page ${c.p}` : `section "${c.p}"`;
+export const srcLink = c => c.blob ? `${c.blob}#page=${c.p}` : c.u ? c.u : `pdf/${encodeURIComponent(c.f)}#page=${c.p}`;
 
 // ---- 1. strip every figure
 // Kept as they are: the emergency numbers, [n] citations, and "1." / "2)" list numbering at the start of a line.
@@ -82,27 +92,36 @@ export const leftoverDigits = text => (String(text).replace(KEEP, "").match(/\d+
 const NUMBER_WORD = new RegExp(`\\b(?!one\\b)${WN}\\b|\\b(?:twice|thrice|dozen)\\b`, "gi");
 export const leftoverNumberWords = text => (String(text).match(NUMBER_WORD) || []).map(w => w.toLowerCase());
 
-// ---- 2. the answer
-const SEE_HTML = `<span class="see-source" title="The AI does not write amounts: read the source passage below">${esc(SEE_SOURCE)}</span>`;
-// The model's answer as the reader sees it. cite(n) -> the source's link, or null for a source that was not sent.
-// finish: the API's finish_reason ("length" = cut off at max_tokens). -> {html, stripped}
-export function renderAnswer(text, {cite, finish} = {}){
+// ---- 2. the sources: whole passages, word for word, all open, first on the page
+// hits: the sources sent to the model, in order ([n] = hits[n-1]).
+export function renderSources(hits, title, where, link){
+  if (!hits.length) return "";
+  return `<h3>${esc(SOURCES_HEADING)}</h3><p class="small caveat">${esc(CAVEAT)} ${esc(POINTER)}</p>` + hits.map((c, i) => {
+    const tag = c.review ? ` <span class="tag">${esc(REVIEW_TAG)}</span>` : "";
+    return `<details class="quote" id="src-${i + 1}" open><summary><a href="${esc(link(c))}" target="_blank" rel="noopener">` +
+      `[${i + 1}] ${esc(title(c))}, ${esc(where(c))}</a>${tag}</summary><pre>${esc(c.t)}</pre></details>`;
+  }).join("");
+}
+
+// ---- 3. the AI summary, labelled, under the passages
+const SEE_HTML = `<span class="see-source" title="The AI does not write amounts: read the source passage above">${esc(SEE_SOURCE)}</span>`;
+const LABEL_HTML = `<p class="ai-label">${esc(SUMMARY_LABEL)}</p>`;
+// The model's text as the reader sees it. cite(n) -> the source's link, or null for a source that was not sent.
+// finish: the API's finish_reason ("length" = cut off at max_tokens). error: the request failed. -> {html, stripped}
+export function renderAnswer(text, {cite, finish, error} = {}){
+  if (error) return {html: LABEL_HTML + `<p class="caution">${esc(NO_AI)} (${esc(error)})</p>`, stripped: 0};
   const t = tidyAnswer(String(text || "")).replace(/<think>[\s\S]*?(<\/think>|$)/g, "");
-  if (!t.trim()) return {html: `<p>${esc(EMPTY)}</p>`, stripped: 0};
+  if (!t.trim()) return {html: LABEL_HTML + `<p class="caution">${esc(EMPTY)}</p>`, stripped: 0};
   const s = stripFigures(t, MARK);
-  let html = renderMarkdown(s.text, cite).replace(/\u0001/g, SEE_HTML);
+  let html = LABEL_HTML + renderMarkdown(s.text, cite).replace(/\u0001/g, SEE_HTML);
   if (finish === "length") html += `<p class="caution">${esc(CUT_OFF)}</p>`;
   return {html, stripped: s.count};
 }
 
-// ---- 3. the sources: whole passages, word for word
-// hits: the sources sent to the model, in order ([n] = hits[n-1]); a passage with a figure, or a kit note, is open.
-export function renderSources(hits, title, where, link){
-  if (!hits.length) return "";
-  return `<p class="small caveat">${esc(CAVEAT)} ${esc(POINTER)}</p>` + hits.map((c, i) => {
-    const open = isNote(c) || /\d/.test(c.t) ? " open" : "";
-    const tag = c.review ? ` <span class="tag">${esc(REVIEW_TAG)}</span>` : "";
-    return `<details class="quote" id="src-${i + 1}"${open}><summary><a href="${esc(link(c))}" target="_blank" rel="noopener">[${i + 1}]</a> ` +
-      `${esc(title(c))}, ${esc(where(c))}${tag}</summary><pre>${esc(c.t)}</pre></details>`;
-  }).join("");
+// ---- 4. the result: the passages first, then the summary box (empty until the AI answers; it stays empty in
+// "search only" mode). Nothing matched: the fixed message, and the AI is not asked.
+export const ANSWER_ID = "answer";
+export function renderResult(hits, title, where, link, answerHtml = ""){
+  if (!hits.length) return `<p>${esc(NOT_COVERED)}</p>`;
+  return renderSources(hits, title, where, link) + `<div id="${ANSWER_ID}" class="answer md" aria-live="polite">${answerHtml}</div>`;
 }

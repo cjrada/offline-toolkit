@@ -142,9 +142,9 @@ export function search(ix, q, {k = 6, maxPerPage = 2, maxChars = 9000} = {}){
 }
 export const isNote = c => typeof c.u === "string" && c.u.startsWith("notes/");
 
-// The Manuals prompt. The model never writes amounts here: quote.js strips every figure from its answer (as
-// "[see source]") and the page shows the source passages word for word, so the model frames the answer and
-// points to the sources instead.
+// The Manuals prompt. The page shows the source passages word for word first and the model's answer under them,
+// labelled as an AI summary (quote.js). The model never writes amounts here: quote.js strips every figure from its
+// answer (as "[see source]"), so the model frames the answer and points to the sources instead.
 // A citation is asked for each fact taken from a source, not for every answer: a model told that every answer
 // must carry a citation writes "[None]" after "the sources do not cover this". A not-covered answer says so,
 // with no citation, and says who can help.
@@ -155,7 +155,7 @@ const RULES = {
   notCovered: "If the sources do not answer the question, say so plainly, with no citation, instead of answering from memory, and say who can help: " +
     "000 in an emergency, otherwise a qualified professional.",
   noFigures: "Never write a number or amount yourself: no doses, amounts, ratios, percentages, temperatures, times, counts or phone numbers other than 000, in digits or in words. " +
-    "The source passages are shown to the reader word for word under your answer. Where an amount matters, say which source [n] gives it and, in words, what it depends on (product strength, amount of water, clear, cloudy or cold water, waiting time, age), and tell the reader to use the exact wording shown.",
+    "The source passages are shown to the reader word for word above your answer. Where an amount matters, say which source [n] gives it and, in words, what it depends on (product strength, amount of water, clear, cloudy or cold water, waiting time, age), and tell the reader to use the exact wording shown.",
   med: "For medicines, never give a dose: say which source [n] has dosing information, if any, and always to follow the packet or label, a pharmacist, Healthdirect or a doctor.",
   style: "Be practical and concise: short steps in plain words, in full sentences even for an amount. Put citations inside sentences, never on their own.",
   au: "The user is in Australia. Kit notes are listed first; if a kit note and an older US manual disagree on the question asked, follow the kit note and mention the difference. The Australian emergency number is 000.",
