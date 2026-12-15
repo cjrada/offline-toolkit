@@ -459,6 +459,12 @@ await test("page: Ask the Manuals renders the passages first, then the AI summar
   assert.match(js, /catch\(err\)\{ out\.innerHTML = renderAnswer\("", \{error: String\(err\)\}\)\.html; \}/, "an AI error is shown in the summary box only");
   assert.doesNotMatch(js.slice(js.indexOf("fetch(LLM")), /\$\("result"\)/, "nothing after the AI call touches the passages");
   assert.match(js, /import \{[^}]*srcLink, where[^}]*\} from "\.\/quote\.js"/, "one link / page helper, shared with the eval");
+  // One live region, the summary box (quote.js), busy while it streams; the passages are not a live region.
+  assert.doesNotMatch(h, /aria-live/, "the result area is not live: it would read out every passage");
+  assert.equal((QT.renderResult([{f: "a.txt", p: 1, t: "x"}], title, where, link).match(/aria-live/g) || []).length, 1, "only the summary box is live");
+  assert.ok(js.indexOf('out.setAttribute("aria-busy", "true")') >= 0 && js.indexOf('out.setAttribute("aria-busy", "true")') < js.indexOf("fetch(LLM"), "busy before streaming");
+  assert.match(js, /finally \{ out\.removeAttribute\("aria-busy"\); \}/, "and not busy once done, whatever happened");
+  assert.match(readPage("www/style.css"), /\.result \.answer:empty\{display:none\}/, "no empty summary box in search-only mode");
   assert.match(js, /buildMessages\(q, hits, title, where\)/);
   assert.ok(!fs.existsSync(path.join(ROOT, "www/docs/exact.js")) && !fs.existsSync(path.join(ROOT, "www/docs/dose.js")) && !fs.existsSync(path.join(ROOT, "www/medicine.js")));
   for (const f of ["www/docs/rag.js", "www/docs/retrieve.js", "www/docs/quote.js", "www/chat/chat.js", "tools/llm_eval.mjs"])

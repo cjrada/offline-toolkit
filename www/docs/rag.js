@@ -58,6 +58,8 @@ $("f").onsubmit = async e => {
   if ($("searchOnly").checked || !hits.length) return;
   const messages = buildMessages(q, hits, title, where);
   const out = $(ANSWER_ID); out.textContent = "Thinking… the AI is writing a summary of the passages above (the first one on a slow laptop can take a minute)";
+  // One live region, the summary box: busy while it streams, so a screen reader reads the finished summary once.
+  out.setAttribute("aria-busy", "true");
   try {
     const r = await fetch(LLM, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({messages, stream:true, temperature:0.1, max_tokens:ANSWER_TOKENS})});
     if (!r.ok) throw new Error(r.status === 503 ? "the model is still loading" : "HTTP " + r.status);
@@ -69,5 +71,6 @@ $("f").onsubmit = async e => {
         if (txt) out.innerHTML = renderAnswer(txt, {cite}).html; } }
     out.innerHTML = renderAnswer(txt, {cite, finish}).html;
   } catch(err){ out.innerHTML = renderAnswer("", {error: String(err)}).html; }
+  finally { out.removeAttribute("aria-busy"); }
 };
 await load();
