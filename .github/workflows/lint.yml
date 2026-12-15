@@ -38,9 +38,9 @@ jobs:
         run: python3 tests/test_start_bat.py
       - name: stop.sh stops only this kit (stub servers, PID files, /tmp binary copy)
         run: sh tests/test_stop.sh
-      - name: kit pages (node, offline) - safe markdown, retrieval, prompt, Manuals rendering rules (no figure outside a quote box), chat page
+      - name: kit pages (node, offline) - safe markdown, retrieval, prompt, Manuals rendering rules (source passages first, whole and cited; no figure outside a quote box), chat page
         run: node tests/test_kit_js.mjs
-      - name: LLM eval harness (node, offline) - cases, scorer and needs-review, replay of the labelled fixture, release gate, stub AI server
+      - name: LLM eval harness (node, offline) - cases, scorer (source passages first on every Manuals answer) and needs-review, replay of the labelled fixture, release gate, stub AI server
         run: node tests/test_llm_eval.mjs
       - name: manuals index (python, offline) - superseded passages dropped at build time, kit notes whole, dated and marked for review
         run: python3 tests/test_build_index.py

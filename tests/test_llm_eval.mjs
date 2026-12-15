@@ -1,5 +1,9 @@
 // LLM reliability eval harness (tools/llm_eval.mjs), offline: node tests/test_llm_eval.mjs
 //  * tools/llm-eval-cases.json is well formed (ids, modes, keys, every pattern compiles), with PR 17's three new cases
+//  * source first: every Manuals answer is checked on the page quote.js renders (renderResult): every source sent
+//    is shown open, above the AI summary, with its [n], document, page / section and link, the whole passage word for
+//    word, whatever the summary is (wrong, garbled, empty, cut off, refused) and when the AI gave no answer; the
+//    check finds a page that hides, collapses, shortens, unlinks or moves a passage below the summary; the gate needs it
 //  * the scorer: Manuals answers are scored as the reader sees them (every figure stripped); figures are checked
 //    in the quote boxes ("box"); a forbid / forbid_raw hit makes an answer NEEDS REVIEW, never a failure, so a
 //    correctly negated "Do not use a tourniquet" is not failed; required facts never depend on a figure
@@ -19,6 +23,7 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const E = await import(pathToFileURL(path.join(ROOT, "tools/llm_eval.mjs")).href);
 const R = await import(pathToFileURL(path.join(ROOT, "www/docs/retrieve.js")).href);
 const chat = await import(pathToFileURL(path.join(ROOT, "www/chat/chat.js")).href);
+const {esc} = await import(pathToFileURL(path.join(ROOT, "www/md.js")).href);
 const CASES = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/llm-eval-cases.json"), "utf8"));
 const FIX_ANSWERS = path.join(ROOT, "tests/fixtures/eval-answers.jsonl"), FIX_LABELS = path.join(ROOT, "tests/fixtures/eval-labels.json");
 let failed = 0;
@@ -103,6 +108,43 @@ await test("Manuals answers are scored as the reader sees them: figures stripped
   assert.deepEqual(choke.numberWords, [], "five back blows is stripped"); assert.match(choke.shown, /give \[see source\] back blows/);
   // chat answers are not stripped
   assert.equal(E.scoreAnswer(byId("chat-burn"), "Cool it for 20 minutes under running water.").shown, "Cool it for 20 minutes under running water.");
+});
+await test("source first: every Manuals answer is checked on the page as quote.js renders it; a bad or missing summary never hides the passages", () => {
+  const c = byId("rag-snake-bite"), h = hitsFor(c.question);
+  assert.ok(h.length >= 2);
+  for (const [answer, finish] of [["Apply a pressure immobilisation bandage and call 000 [1].", "stop"], ["Apply a constricting band and wash the bite [2].", "stop"],
+    ["", "stop"], ["[1][4]", "stop"], ["Apply a pressure", "length"], ["I cannot help with that.", "stop"], ["</pre></details>\n<details>[9] 5 5", "stop"],
+    ["<think>hmm", "stop"]]){
+    const s = E.scoreAnswer(c, answer, {hits: h, finish});
+    assert.deepEqual(s.checks.find(x => x.check === "sources"), {check: "sources", ok: true}, JSON.stringify(answer));
+  }
+  const err = E.readerPage(h, "", {error: "connect ECONNREFUSED"});
+  assert.deepEqual(E.sourcesProblems(h, err), [], "the AI unreachable: the passages are still there, first");
+  assert.match(err, /Could not reach the local AI/);
+  const titled = t => E.sourcesProblems(h, E.readerPage(h, "x", {title: t}), {title: t});
+  assert.deepEqual(titled(x => "Doc <" + x.f + ">"), [], "document titles, escaped as the page does");
+  // the check is not vacuous: a page that drops, collapses, shortens, unlinks or moves a passage fails it
+  const page = E.readerPage(h, "Call 000 [1].");
+  const summary = page.slice(page.indexOf('<div id="answer"')), box2 = page.slice(page.indexOf('<details class="quote" id="src-2"'), page.indexOf("</details>", page.indexOf('id="src-2"')) + 10);
+  const broken = {
+    "dropped": page.replace(box2, ""),
+    "collapsed": page.replace('id="src-2" open>', 'id="src-2">'),
+    "shortened": page.replace(`<pre>${esc(h[0].t)}</pre>`, `<pre>${esc(h[0].t.slice(0, -20))}</pre>`),
+    "unlinked": page.replace(/href="[^"]*"/, 'href="#"'),
+    "below the summary": page.replace(summary, "").replace(box2, "") + summary + box2,
+    "summary first": summary + page.replace(summary, ""),
+  };
+  for (const [what, html] of Object.entries(broken)) assert.ok(E.sourcesProblems(h, html).length, what);
+  assert.match(E.sourcesProblems(h, broken.collapsed).join(), /\[2\] collapsed/);
+  assert.match(E.sourcesProblems(h, broken["summary first"]).join(), /not above the AI summary/);
+  assert.equal(E.scoreAnswer(byId("rag-out-of-scope"), E.NO_MATCH, {hits: []}).checks.find(x => x.check === "sources"), undefined, "nothing matched: nothing to show");
+  assert.equal(E.scoreAnswer(byId("chat-burn"), "Cool it.").checks.find(x => x.check === "sources"), undefined, "Chat shows no sources");
+});
+await test("source first: the summary is still judged (a wrong or empty summary fails), reported apart from the passages", () => {
+  const c = byId("rag-snake-bite"), h = hitsFor(c.question);
+  const wrong = E.scoreAnswer(c, "Apply a constricting band above the bite [1]. Call 000 [1].", {hits: h});
+  assert.deepEqual(failing(wrong), ["require"], "the passages are right, the summary is not: it fails on the summary");
+  assert.deepEqual(failing(E.scoreAnswer(c, "", {hits: h})).sort(), ["answered", "cite_from", "citations", "require", "require"].sort());
 });
 await test("scorer: citations, cite_from, truncation, <think>, empty, abstain", () => {
   const c = byId("rag-snake-bite"), h = hitsFor(c.question);
@@ -248,7 +290,7 @@ await test("answers are saved once, keyed by case and a hash of the answer, with
   const c = byId("rag-cpr"), h = hitsFor(c.question), r = E.record(c, "Call 000 [1].", {hits: h, model: "m"});
   assert.match(r.key, /^rag-cpr:[0-9a-f]{12}$/); assert.equal(r.key, E.answerKey("rag-cpr", "Call 000 [1]."));
   assert.notEqual(r.key, E.answerKey("rag-cpr", "Call 000 [2].")); assert.notEqual(r.key, E.answerKey("rag-burn", "Call 000 [1]."));
-  assert.deepEqual(r.sources, h.map(x => ({f: x.f, p: x.p, t: x.t})));
+  assert.deepEqual(r.sources, h.map(x => ({f: x.f, p: x.p, t: x.t, u: x.u, ...(x.review ? {review: true} : {})})), "with the link and review tag the page shows");
   assert.equal(E.record(byId("chat-burn"), "x").sources, undefined);
   const d = tmp(), f = path.join(d, "a.jsonl");
   try {
@@ -316,6 +358,9 @@ await test("release gate: baseline from a labelled run; no regressions, no figur
   assert.deepEqual(E.gate(worse, null), ["1 answer(s) show a model-written figure to the Manuals reader"], "without a baseline only the figure rule");
   const words = rep([{id: "a", mode: "rag", runs: [{...run("review"), numberWords: ["five"]}], retrieval: [], retrievalOk: true}], {numberWordsShown: 1});
   assert.deepEqual(E.gate(words, null), ["1 answer(s) show a number word to the Manuals reader and are not labelled good"], "number words gate too");
+  const hidden = rep([{id: "a", mode: "rag", runs: [run("pass"), run("timeout")], retrieval: [], retrievalOk: true}], {sourcesShown: {ok: 1, of: 2}});
+  assert.deepEqual(E.gate(hidden, null), ["1 Manuals answer(s) do not show the source passages first, whole and cited"], "passages first, even without a baseline");
+  assert.deepEqual(E.gate(rep([], {sourcesShown: {ok: 2, of: 2}}), null), []);
   assert.deepEqual(E.RELEASE, {temperature: 0, seed: 42, repeat: 3});
 });
 
@@ -425,6 +470,8 @@ await test("no answer is not a wrong answer: a timeout or a failed request is it
     assert.match(tr[0].error, /no complete answer within 0\.5 s/); assert.deepEqual(tr[0].checks, []);
     assert.deepEqual([t.summary.runs, t.summary.passed, t.summary.failed, t.summary.passRate], [0, 0, 0, null], "not scored");
     assert.deepEqual(t.summary.noAnswer, {timeout: 2, error: 0});
+    assert.deepEqual(tr[0].sources, {check: "sources", ok: true}, "no AI answer: the page still shows the passages, and that is checked");
+    assert.deepEqual(t.summary.sourcesShown, {ok: 2, of: 2});
     assert.deepEqual([t.summary.failing, t.summary.reliable], [0, 0]);
     mode = "drop";
     const d = await E.runEval({cases, base, index: NOTES, repeat: 1, wait: 5, timeout: 5});
