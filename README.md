@@ -398,6 +398,8 @@ The full disclaimer (not professional advice, AI mistakes, dated content, no war
   * Map data: (c) OpenStreetMap contributors, ODbL; Protomaps basemap; MapLibre (BSD-3), pdf.js (Apache-2.0), Noto fonts (OFL).
   * llamafile (Apache-2.0), llama.cpp (MIT; `bin/llama-vulkan/LICENSE-llama.cpp`, plus LLVM OpenMP's
     licence for `libomp.dll`), kiwix-tools (GPL-3.0), miniserve (MIT). Models: Qwen3 (Apache-2.0); Gemma (Gemma terms); Llama-based models (Llama licence).
+  * Primary Clinical Care Manual, 12th edition 2025 (v1.03): (c) State of Queensland (Queensland Health) and Royal Flying Doctor Service (Queensland Section), CC BY-NC-SA 4.0. Shipped whole and unmodified.
+  * CARPA Standard Treatment Manual, 8th edition (V1.03): (c) Central Australian Rural Practitioners Association (CARPA), Central Australian Aboriginal Congress, CRANAplus and Flinders University, CC BY-NC 4.0. Shipped whole and unmodified; its cover art is not reused on its own.
   * Hesperian books inside the zimgit medicine ZIM (e.g. "Where There Is No Doctor"): free for personal/non-profit use.
   * **Do not redistribute commercial books.** The zimgit post-disaster ZIM contains some, so it stays opt-in (`build_kit.py --with post-disaster`), marks the kit `"redistributable": false`, and `publish_r2.py` refuses to upload such a kit.
 * `www/docs/notes/Australia-first-aid-and-emergency-notes.txt` is **not medical advice** - check current ANZCOR / St John / Red Cross guidance.
