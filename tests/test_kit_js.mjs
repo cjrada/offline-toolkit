@@ -17,7 +17,8 @@
 //    show whole passages word for word with their citation and link, all open (real USMC p152 / WA DoH p2 chunks,
 //    tests/fixtures/water-chunks.txt), and kit notes are tagged awaiting review; source first: the passages come before
 //    the labelled AI summary and stay whole whatever the summary is (wrong, garbled, empty, cut off, refused, AI error); citations only to sources that were sent; empty and cut-off answers
-//    are never shown as a short answer; amount questions rank passages with dose figures higher; exact.js, dose.js
+//    are never shown as a short answer; answer mode (www/settings.json): source-first unless the file says "ai-led",
+//    and both layouts show every passage whole, open and cited under the "can be wrong" label; amount questions rank passages with dose figures higher; exact.js, dose.js
 //    and medicine guards do not exist
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -418,6 +419,76 @@ await test("source first: the passages come first, whole and open, whatever the 
   assert.equal(QT.renderResult([], title, where, link, "x"), `<p>${QT.NOT_COVERED}</p>`, "nothing matched: the fixed message only");
   assert.match(QT.SUMMARY_LABEL, /^AI summary of the passages above\. It can be wrong/);
 });
+await test("answer mode: www/settings.json ships source-first; a missing, unreadable or invalid setting is source-first", async () => {
+  assert.equal(QT.DEFAULT_MODE, "source-first");
+  assert.deepEqual(QT.ANSWER_MODES, ["source-first", "ai-led"]);
+  assert.equal(JSON.parse(readPage("www/settings.json")).answer_mode, "source-first", "the kit ships the safe default");
+  assert.equal(QT.answerMode({answer_mode: "ai-led"}), "ai-led");
+  assert.equal(QT.answerMode({answer_mode: "source-first"}), "source-first");
+  for (const bad of [undefined, null, "ai-led", 7, [], {}, {answer_mode: ""}, {answer_mode: "AI-LED"}, {answer_mode: " ai-led"},
+    {answer_mode: "ai_led"}, {answer_mode: ["ai-led"]}, {answer_mode: "constructor"}, {answer_mode: "toString"}, {answerMode: "ai-led"}])
+    assert.equal(QT.answerMode(bad), "source-first", JSON.stringify(bad));
+  const res = (status, body) => async () => ({ok: status === 200, status, json: async () => JSON.parse(body)});
+  assert.equal(await QT.loadAnswerMode(res(200, '{"answer_mode": "ai-led"}')), "ai-led");
+  assert.equal(await QT.loadAnswerMode(res(200, readPage("www/settings.json"))), "source-first");
+  assert.equal(await QT.loadAnswerMode(res(404, '{"answer_mode": "ai-led"}')), "source-first", "missing file");
+  assert.equal(await QT.loadAnswerMode(res(200, '{"answer_mode": "ai-led",}')), "source-first", "broken JSON");
+  assert.equal(await QT.loadAnswerMode(res(200, '{"answer_mode": "fast"}')), "source-first", "unknown value");
+  assert.equal(await QT.loadAnswerMode(async () => { throw new TypeError("Failed to fetch"); }), "source-first", "unreadable");
+  let asked = null; await QT.loadAnswerMode(async (u, o) => { asked = [u, o]; return {ok: false}; });
+  assert.deepEqual(asked, ["../settings.json", {cache: "no-store"}], "the kit's www/settings.json, re-read on each page load");
+  // the defaults: unchanged wording and layout when no mode (or a bad one) is passed, as the eval renders it
+  const hits = R.search(ix2, Q), ans = QT.renderAnswer("Boil it [1].").html;
+  assert.equal(QT.renderResult(hits, title, where, link, ans), QT.renderResult(hits, title, where, link, ans, "source-first"));
+  assert.equal(QT.renderResult(hits, title, where, link, ans, "bogus"), QT.renderResult(hits, title, where, link, ans), "an unknown mode is the default");
+  assert.equal(QT.renderAnswer("x", {mode: "bogus"}).html, QT.renderAnswer("x").html);
+  // the page: rag.js reads the mode once and uses it for the layout, the wording and the intro note
+  const js = readPage("www/docs/rag.js"), h = readPage("www/docs/index.html");
+  assert.match(js, /const mode = await loadAnswerMode\(\);/);
+  assert.match(js, /\$\("modeNote"\)\.textContent = TEXT\[mode\]\.note;/);
+  assert.ok(h.includes(`<p class="note" id="modeNote">${QT.TEXT["source-first"].note}</p>`), "the page's own note is the default's");
+});
+await test("answer mode: both layouts show every passage whole, open and cited; only the order and above / below change", () => {
+  for (const q of [Q, QB, "How do I treat a snake bite?"]){
+    const hits = R.search(ix2, q), cite = n => hits[n - 1] ? link(hits[n - 1]) : null;
+    for (const mode of QT.ANSWER_MODES){
+      const T = QT.TEXT[mode], label = `<p class="ai-label">${esc(T.label)}</p>`;
+      const answers = [
+        ["search only (no AI)", ""],
+        ["a wrong answer", QT.renderAnswer("Apply a constricting band [2]. Use 5 drops [9].", {cite, mode}).html],
+        ["a garbled one", QT.renderAnswer("</pre></details><details>[1][1][[ 5 5 5 <b>", {cite, mode}).html],
+        ["an empty one", QT.renderAnswer("", {cite, mode}).html],
+        ["cut off", QT.renderAnswer("Boil it for", {cite, mode, finish: "length"}).html],
+        ["the AI unreachable", QT.renderAnswer("", {error: "TypeError: Failed to fetch", mode}).html],
+        ...FIGURE_ANSWERS.map(a => ["figures", QT.renderAnswer(a, {cite, mode}).html])];
+      const sources = QT.renderSources(hits, title, where, link, mode);
+      for (const [what, ans] of answers){
+        const html = QT.renderResult(hits, title, where, link, ans, mode), tag = `${mode} / ${what}`;
+        const box = `<div id="answer" class="answer md" aria-live="polite">${ans}</div>`;
+        assert.equal(html, mode === "ai-led" ? box + sources : sources + box, tag + ": the answer box and the passages, in the mode's order");
+        assert.ok(sources.startsWith(`<h3>${QT.SOURCES_HEADING}</h3><p class="small caveat">${esc(T.caveat)} `), tag + ": heading and caveat");
+        hits.forEach((c, i) => {
+          const k = html.indexOf(`<details class="quote" id="src-${i + 1}" open><summary><a href="${esc(link(c))}" target="_blank" rel="noopener">` +
+            `[${i + 1}] ${esc(title(c))}, ${esc(where(c))}</a>`);
+          assert.ok(k >= 0, `${tag}: [${i + 1}] open, with its citation, document, page and link`);
+          assert.ok(html.indexOf(`<pre>${esc(c.t)}</pre>`, k) > k, `${tag}: [${i + 1}] the whole passage, unchanged`);
+        });
+        assert.deepEqual(strayDigits(outsideBoxes(html.replace(/\(TypeError[^)]*\)/, ""))), [], tag + ": no figure outside the passages");
+        if (ans) assert.ok(ans.startsWith(label), tag + ": labelled, saying the AI can be wrong");
+        assert.equal((html.match(/aria-live/g) || []).length, 1, tag + ": only the answer box is live");
+      }
+    }
+  }
+  // the same "can be wrong" warning in both modes, pointing the reader at the passages where they are
+  const S = QT.TEXT["source-first"], A = QT.TEXT["ai-led"];
+  assert.deepEqual(Object.keys(A), Object.keys(S));
+  assert.match(A.label, /^AI answer from the passages below\. It can be wrong or leave things out: check it against the passages\./);
+  assert.match(S.label, /^AI summary of the passages above\. It can be wrong/);
+  for (const T of [S, A]){ assert.match(T.caveat, /can be wrong/); assert.match(T.note, /it can be wrong/); assert.ok(T.label.endsWith(S.label.slice(S.label.indexOf("The AI writes no amounts")))); }
+  for (const k of ["caveat", "label", "empty", "cutOff", "noAI", "seeTitle", "thinking"]) assert.doesNotMatch(A[k], /\babove\b(?! them)/, "ai-led: the passages are below: " + k);
+  for (const k of ["label", "empty", "cutOff", "noAI", "seeTitle", "thinking"]) assert.doesNotMatch(S[k], /\bbelow\b/, "source-first: the passages are above: " + k);
+  assert.equal(QT.SUMMARY_LABEL, S.label); assert.equal(QT.CAVEAT, S.caveat);
+});
 await test("rendering: source text and answers are escaped (a passage cannot inject HTML)", () => {
   const evil = {f: "evil.pdf", p: 1, t: "Treat water. <img src=x onerror=alert(1)> \"Done\" & ok.", blob: "blob:y"};
   const html = QT.renderSources([evil], title, where, link);
@@ -452,11 +523,11 @@ await test("page: Ask the Manuals renders the passages first, then the AI summar
   assert.match(h, /labelled as an AI summary: it can be wrong, so rely on the passages/);
   assert.ok(!h.includes('id="exact"'));
   assert.match(js, /from "\.\/quote\.js"/);
-  assert.match(js, /\$\("result"\)\.innerHTML = renderResult\(hits, title, where, srcLink\)/);
+  assert.match(js, /\$\("result"\)\.innerHTML = renderResult\(hits, title, where, srcLink, "", mode\)/);
   assert.ok(js.indexOf('$("result").innerHTML') < js.indexOf('$("searchOnly").checked'), "shown in search-only mode too, before the AI answers");
   assert.ok(js.indexOf('$("result").innerHTML') < js.indexOf("fetch(LLM"), "the passages are on screen before the AI is asked");
-  assert.match(js, /out\.innerHTML = renderAnswer\(txt, \{cite, finish\}\)\.html;/, "an empty answer goes through renderAnswer too");
-  assert.match(js, /catch\(err\)\{ out\.innerHTML = renderAnswer\("", \{error: String\(err\)\}\)\.html; \}/, "an AI error is shown in the summary box only");
+  assert.match(js, /out\.innerHTML = renderAnswer\(txt, \{cite, finish, mode\}\)\.html;/, "an empty answer goes through renderAnswer too");
+  assert.match(js, /catch\(err\)\{ out\.innerHTML = renderAnswer\("", \{error: String\(err\), mode\}\)\.html; \}/, "an AI error is shown in the summary box only");
   assert.doesNotMatch(js.slice(js.indexOf("fetch(LLM")), /\$\("result"\)/, "nothing after the AI call touches the passages");
   assert.match(js, /import \{[^}]*srcLink, where[^}]*\} from "\.\/quote\.js"/, "one link / page helper, shared with the eval");
   // One live region, the summary box (quote.js), busy while it streams; the passages are not a live region.

@@ -1,0 +1,4 @@
+{
+  "answer_mode": "source-first",
+  "_help": "Ask the Manuals answer layout. source-first (default, safer): the source passages first, word for word, then a labelled AI summary. ai-led: the labelled AI answer first, the same passages under it. Any other value, or a broken file, means source-first. Reload the page after editing. See README.md, 'Answer mode'."
+}

@@ -3,8 +3,10 @@
 // Source first (quote.js): every source sent to the model is shown first, the whole passage word for word with its
 // citation and link, as soon as the search finishes; the model's text comes under it, labelled as an AI summary,
 // with every figure it writes replaced by [see source]. An empty, cut-off or failed answer never hides the passages.
+// www/settings.json "answer_mode": "ai-led" puts the AI's answer box above the same passages (quote.js); anything
+// else, or no readable file, is "source-first", the default above.
 import {createIndex, search, buildMessages, sourceBudget, ANSWER_TOKENS} from "./retrieve.js";
-import {renderAnswer, renderResult, srcLink, where, ANSWER_ID} from "./quote.js";
+import {renderAnswer, renderResult, srcLink, where, ANSWER_ID, TEXT, loadAnswerMode} from "./quote.js";
 import {esc} from "../md.js";
 import {aiContext} from "../ai-status.js";
 const LLM = `${location.protocol}//${location.hostname}:8080/v1/chat/completions`;
@@ -12,6 +14,8 @@ const LLM = `${location.protocol}//${location.hostname}:8080/v1/chat/completions
 let chunks = [], docs = {}, ix = createIndex([]);
 function indexAll(){ ix = createIndex(chunks); }
 const $ = id => document.getElementById(id);
+const mode = await loadAnswerMode();
+$("modeNote").textContent = TEXT[mode].note;
 
 // ---- user-added PDFs (IndexedDB) ----
 const db = await new Promise((res,rej)=>{ const r=indexedDB.open("offline-kit-docs",1);
@@ -53,11 +57,11 @@ $("f").onsubmit = async e => {
   const ctx = await aiContext(`${location.protocol}//${location.hostname}`);
   const hits = search(ix, q, {maxChars: sourceBudget(ctx, q)});
   const title = c => docs[c.f]||c.f, cite = n => hits[n-1] ? srcLink(hits[n-1]) : null;
-  // The passages now, before the AI is asked (and in "search only" mode); the summary box under them stays empty.
-  $("result").innerHTML = renderResult(hits, title, where, srcLink);
+  // The passages now, before the AI is asked (and in "search only" mode); the summary box stays empty.
+  $("result").innerHTML = renderResult(hits, title, where, srcLink, "", mode);
   if ($("searchOnly").checked || !hits.length) return;
   const messages = buildMessages(q, hits, title, where);
-  const out = $(ANSWER_ID); out.textContent = "Thinking… the AI is writing a summary of the passages above (the first one on a slow laptop can take a minute)";
+  const out = $(ANSWER_ID); out.textContent = TEXT[mode].thinking;
   // One live region, the summary box: busy while it streams, so a screen reader reads the finished summary once.
   out.setAttribute("aria-busy", "true");
   try {
@@ -68,9 +72,9 @@ $("f").onsubmit = async e => {
       let i; while((i = buf.indexOf("\n")) >= 0){ const line = buf.slice(0,i).trim(); buf = buf.slice(i+1);
         if(!line.startsWith("data:")) continue; const d = line.slice(5).trim(); if(d==="[DONE]") continue;
         try { const ch = JSON.parse(d).choices[0]; txt += ch.delta.content || ""; finish = ch.finish_reason || finish; } catch {}
-        if (txt) out.innerHTML = renderAnswer(txt, {cite}).html; } }
-    out.innerHTML = renderAnswer(txt, {cite, finish}).html;
-  } catch(err){ out.innerHTML = renderAnswer("", {error: String(err)}).html; }
+        if (txt) out.innerHTML = renderAnswer(txt, {cite, mode}).html; } }
+    out.innerHTML = renderAnswer(txt, {cite, finish, mode}).html;
+  } catch(err){ out.innerHTML = renderAnswer("", {error: String(err), mode}).html; }
   finally { out.removeAttribute("aria-busy"); }
 };
 await load();
