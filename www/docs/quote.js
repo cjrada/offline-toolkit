@@ -13,6 +13,11 @@
 //      (Healthdirect), the [n] citations and list numbering. An empty, cut-off or failed answer says so in that
 //      same box: nothing the model does (or fails to do) touches the passages above it.
 //   3. renderResult(): the page's whole result, passages then summary, so the page and the eval show the same thing.
+//   4. The answer mode (www/settings.json, "answer_mode"): "source-first" (the default, above) or "ai-led", Chris's
+//      opt-in for the layout before PR 23: the AI's answer box on top and the same passages, whole, open and cited,
+//      under it. Only the order and the wording that says "above" / "below" change; the figure stripping, the
+//      labels saying the AI can be wrong and the passages themselves are the same. A missing, unreadable or invalid
+//      setting is "source-first". The eval and the release gate test the default.
 // So every figure the reader sees on this page is the source's own, and the count of figures the model tried to
 // write is a prompt-quality number (the eval reports it), not a failure. Chat is not changed.
 import {renderMarkdown, esc} from "../md.js";
@@ -21,15 +26,53 @@ import {tidyAnswer} from "./retrieve.js";
 export const SEE_SOURCE = "[see source]";
 export const NOT_COVERED = "Nothing in the manuals matched. Try other words, or search the Library (Kiwix).";
 export const SOURCES_HEADING = "From the manuals, word for word";
-export const CAVEAT = "These are the passages the search found, copied word for word, each with its document and page. Read them: " +
-  "they are the answer, and the AI summary under them can be wrong. Every amount here is the source's own, with the conditions and " +
-  "warnings printed with it. Check that it fits your situation (product strength, amount of water, the person's age and weight) " +
-  "and open the source to read it in full.";
-export const SUMMARY_LABEL = "AI summary of the passages above. It can be wrong or leave things out: rely on the passages. " +
-  "The AI writes no amounts here: " + SEE_SOURCE + " marks where the passages give one.";
-export const EMPTY = "The AI returned no summary. The source passages above are the answer: read them.";
-export const CUT_OFF = "The summary was cut off. Read the source passages above.";
-export const NO_AI = "Could not reach the local AI, so there is no summary (is it still starting?). The source passages above are the answer: read them.";
+const CHECK = "Every amount here is the source's own, with the conditions and warnings printed with it. Check that it fits your " +
+  "situation (product strength, amount of water, the person's age and weight) and open the source to read it in full.";
+const NO_AMOUNTS = "The AI writes no amounts here: " + SEE_SOURCE + " marks where the passages give one.";
+// The wording of each answer mode (see 4. above). "note" is the page's intro (www/docs/index.html holds the default's).
+export const DEFAULT_MODE = "source-first";
+export const TEXT = {
+  "source-first": {
+    note: "The answer comes from the kit notes and survival PDFs on this drive. The passages the search finds are shown first, word for word, " +
+      "each with its document and page and a numbered link [1] that opens it. Under them the AI writes a short summary, labelled as an AI " +
+      "summary: it can be wrong, so rely on the passages. The AI never writes amounts here: every amount is the source's own.",
+    caveat: "These are the passages the search found, copied word for word, each with its document and page. Read them: " +
+      "they are the answer, and the AI summary under them can be wrong. " + CHECK,
+    label: "AI summary of the passages above. It can be wrong or leave things out: rely on the passages. " + NO_AMOUNTS,
+    empty: "The AI returned no summary. The source passages above are the answer: read them.",
+    cutOff: "The summary was cut off. Read the source passages above.",
+    noAI: "Could not reach the local AI, so there is no summary (is it still starting?). The source passages above are the answer: read them.",
+    seeTitle: "The AI does not write amounts: read the source passage above",
+    thinking: "Thinking… the AI is writing a summary of the passages above (the first one on a slow laptop can take a minute)",
+  },
+  "ai-led": {
+    note: "The answer comes from the kit notes and survival PDFs on this drive. The AI's answer is shown first, labelled as an AI answer: " +
+      "it can be wrong, so check it against the passages under it. Those are the passages the search found, word for word, each with its " +
+      "document and page and a numbered link [1] that opens it. The AI never writes amounts here: every amount is the source's own.",
+    caveat: "These are the passages the search found, copied word for word, each with its document and page. Read them: " +
+      "the AI answer above them can be wrong. " + CHECK,
+    label: "AI answer from the passages below. It can be wrong or leave things out: check it against the passages. " + NO_AMOUNTS,
+    empty: "The AI returned no answer. Read the source passages below.",
+    cutOff: "The answer was cut off. Read the source passages below.",
+    noAI: "Could not reach the local AI, so there is no answer (is it still starting?). Read the source passages below.",
+    seeTitle: "The AI does not write amounts: read the source passage below",
+    thinking: "Thinking… the AI is writing an answer from the passages below (the first one on a slow laptop can take a minute)",
+  },
+};
+export const ANSWER_MODES = Object.keys(TEXT);
+const wording = mode => TEXT[mode] || TEXT[DEFAULT_MODE];
+export const {caveat: CAVEAT, label: SUMMARY_LABEL, empty: EMPTY, cutOff: CUT_OFF, noAI: NO_AI} = TEXT[DEFAULT_MODE];
+// The answer mode from the parsed settings file: its "answer_mode" if that is one of ANSWER_MODES, else the default.
+export const answerMode = settings => {
+  const m = settings && typeof settings === "object" ? settings.answer_mode : undefined;
+  return ANSWER_MODES.includes(m) ? m : DEFAULT_MODE;
+};
+// Read www/settings.json (relative to the Manuals page). Missing, unreadable or not JSON: the default.
+export const SETTINGS_URL = "../settings.json";
+export async function loadAnswerMode(fetchFn = fetch, url = SETTINGS_URL){
+  try { const r = await fetchFn(url, {cache: "no-store"}); return r.ok ? answerMode(await r.json()) : DEFAULT_MODE; }
+  catch { return DEFAULT_MODE; }
+}
 export const POINTER = "For medicine doses, follow the instructions on the packet or label, or ask a pharmacist or Healthdirect " +
   "(1800 022 222). In an emergency, or if too much may have been taken, call 000 (Poisons Information Centre 13 11 26).";
 export const REVIEW_TAG = "kit note, awaiting review";
@@ -92,36 +135,38 @@ export const leftoverDigits = text => (String(text).replace(KEEP, "").match(/\d+
 const NUMBER_WORD = new RegExp(`\\b(?!one\\b)${WN}\\b|\\b(?:twice|thrice|dozen)\\b`, "gi");
 export const leftoverNumberWords = text => (String(text).match(NUMBER_WORD) || []).map(w => w.toLowerCase());
 
-// ---- 2. the sources: whole passages, word for word, all open, first on the page
+// ---- 2. the sources: whole passages, word for word, all open, first on the page (in "ai-led" mode, under the answer)
 // hits: the sources sent to the model, in order ([n] = hits[n-1]).
-export function renderSources(hits, title, where, link){
+export function renderSources(hits, title, where, link, mode = DEFAULT_MODE){
   if (!hits.length) return "";
-  return `<h3>${esc(SOURCES_HEADING)}</h3><p class="small caveat">${esc(CAVEAT)} ${esc(POINTER)}</p>` + hits.map((c, i) => {
+  return `<h3>${esc(SOURCES_HEADING)}</h3><p class="small caveat">${esc(wording(mode).caveat)} ${esc(POINTER)}</p>` + hits.map((c, i) => {
     const tag = c.review ? ` <span class="tag">${esc(REVIEW_TAG)}</span>` : "";
     return `<details class="quote" id="src-${i + 1}" open><summary><a href="${esc(link(c))}" target="_blank" rel="noopener">` +
       `[${i + 1}] ${esc(title(c))}, ${esc(where(c))}</a>${tag}</summary><pre>${esc(c.t)}</pre></details>`;
   }).join("");
 }
 
-// ---- 3. the AI summary, labelled, under the passages
-const SEE_HTML = `<span class="see-source" title="The AI does not write amounts: read the source passage above">${esc(SEE_SOURCE)}</span>`;
-const LABEL_HTML = `<p class="ai-label">${esc(SUMMARY_LABEL)}</p>`;
+// ---- 3. the AI summary, labelled, under the passages (in "ai-led" mode, the labelled AI answer above them)
 // The model's text as the reader sees it. cite(n) -> the source's link, or null for a source that was not sent.
 // finish: the API's finish_reason ("length" = cut off at max_tokens). error: the request failed. -> {html, stripped}
-export function renderAnswer(text, {cite, finish, error} = {}){
-  if (error) return {html: LABEL_HTML + `<p class="caution">${esc(NO_AI)} (${esc(error)})</p>`, stripped: 0};
+export function renderAnswer(text, {cite, finish, error, mode = DEFAULT_MODE} = {}){
+  const T = wording(mode), label = `<p class="ai-label">${esc(T.label)}</p>`;
+  if (error) return {html: label + `<p class="caution">${esc(T.noAI)} (${esc(error)})</p>`, stripped: 0};
   const t = tidyAnswer(String(text || "")).replace(/<think>[\s\S]*?(<\/think>|$)/g, "");
-  if (!t.trim()) return {html: LABEL_HTML + `<p class="caution">${esc(EMPTY)}</p>`, stripped: 0};
-  const s = stripFigures(t, MARK);
-  let html = LABEL_HTML + renderMarkdown(s.text, cite).replace(/\u0001/g, SEE_HTML);
-  if (finish === "length") html += `<p class="caution">${esc(CUT_OFF)}</p>`;
+  if (!t.trim()) return {html: label + `<p class="caution">${esc(T.empty)}</p>`, stripped: 0};
+  const s = stripFigures(t, MARK), see = `<span class="see-source" title="${esc(T.seeTitle)}">${esc(SEE_SOURCE)}</span>`;
+  let html = label + renderMarkdown(s.text, cite).replace(/\u0001/g, see);
+  if (finish === "length") html += `<p class="caution">${esc(T.cutOff)}</p>`;
   return {html, stripped: s.count};
 }
 
 // ---- 4. the result: the passages first, then the summary box (empty until the AI answers; it stays empty in
-// "search only" mode). Nothing matched: the fixed message, and the AI is not asked.
+// "search only" mode). "ai-led" mode: the same two parts, the answer box first. Nothing matched: the fixed message,
+// and the AI is not asked.
 export const ANSWER_ID = "answer";
-export function renderResult(hits, title, where, link, answerHtml = ""){
+export function renderResult(hits, title, where, link, answerHtml = "", mode = DEFAULT_MODE){
   if (!hits.length) return `<p>${esc(NOT_COVERED)}</p>`;
-  return renderSources(hits, title, where, link) + `<div id="${ANSWER_ID}" class="answer md" aria-live="polite">${answerHtml}</div>`;
+  const sources = renderSources(hits, title, where, link, mode);
+  const box = `<div id="${ANSWER_ID}" class="answer md" aria-live="polite">${answerHtml}</div>`;
+  return mode === "ai-led" ? box + sources : sources + box;
 }

@@ -249,6 +249,23 @@ each amount fits the situation; with it is the medicine pointer (packet or label
 If no passage matches, the page says so and does not ask the AI. An empty summary, or one cut off at the token
 limit, is labelled as such. For amount questions, retrieval ranks passages holding dose figures higher, so
 a table outranks the prose around it.
+**Answer mode (setting).** The layout above is the default and the safer one. It can be switched in a small
+settings file on the drive, `www/settings.json` (open it in any text editor; reload the Ask the Manuals page after
+saving):
+```json
+{ "answer_mode": "source-first" }
+```
+* `source-first` (**default, safer**): the source passages first, word for word and cited, then the AI's text
+  under them in its box labelled *AI summary of the passages above. It can be wrong...*
+* `ai-led` (opt-in): the way the page worked before: the AI's answer first, in its box labelled *AI answer from
+  the passages below. It can be wrong or leave things out: check it against the passages.*, and the same source
+  passages under it, whole, open, word for word and cited.
+
+Only the order and the "above / below" wording change. In both modes the AI writes no figures or doses (every
+number it writes becomes *[see source]*), the same "AI can make mistakes" notice and caveats are shown, and empty,
+cut-off, refused or failed answers are labelled the same way. If the file is missing, cannot be read, is not valid
+JSON, or holds any other value (spelling and case must match exactly), the page uses `source-first`. The eval and
+the release gate test the default. The `_help` line in the file is ignored; it is a reminder of the two values.
 Answers render a small, safe markdown subset (`www/md.js`: bold, italics, lists, headings, code; model output
 is escaped first, and the only links are the [n] citations, each opening the exact PDF page). A notice above the
 result says the AI can make mistakes and to cross-check the linked sources.
@@ -376,7 +393,9 @@ The full disclaimer (not professional advice, AI mistakes, dated content, no war
 * Ask the Manuals rendering (`tests/test_kit_js.mjs`, offline, in CI): figure stripping (digits and words,
   the three kept numbers, counts keep their noun), no figure outside a quote box, citations only to sources that
   were sent, whole passages in the boxes, all open and above the labelled AI summary whatever the summary is
-  (wrong, garbled, empty, cut off, refused, AI unreachable), and empty or cut-off answers.
+  (wrong, garbled, empty, cut off, refused, AI unreachable), and empty or cut-off answers; the answer mode: `source-first`
+  when `www/settings.json` is missing, unreadable or invalid, and both layouts showing every passage whole, open
+  and cited, with the "can be wrong" label.
 * Manuals index (`tests/test_build_index.py`): superseded passages are dropped at build time; kit notes stay
   whole, dated, sourced and marked for review.
 * LLM eval (`tests/test_llm_eval.mjs`, offline, in CI):
