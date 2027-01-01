@@ -213,6 +213,12 @@ manuals out of the pinned zimgit ZIMs). Prebuilt kits are
 published to Google Cloud Storage by the manually started `publish-kit` workflow. See
 [docs/SETUP.md](docs/SETUP.md) for the security model, one-time GCP/GitHub setup and costs.
 
+**Test build from any branch** (small kit only): Actions → **publish-kit** → Run workflow → pick the branch
+under *Use workflow from* → tick **test_build** → Run. It runs only the build job on a GitHub runner, with no
+secrets, no environment and no cloud access, so it costs nothing and publishes nothing (no R2, no GCS, no
+Cloud Build). The run's Artifacts hold `offline-toolkit-small-test-<commit>.zip` and `TEST-BUILD-info-...`
+(the `.sha256` and `KIT-INFO.json`) for 7 days; check the zip with `sha256sum -c`.
+
 ### Chat
 The home page's **Chat** tile opens the kit's own chat page (`www/chat/`), a small client for llamafile's
 OpenAI-compatible API on port 8080 (same host, so LAN mode works). It keeps an *"AI can make mistakes. Always
