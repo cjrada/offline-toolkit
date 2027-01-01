@@ -34,7 +34,8 @@ export const POINTER = "For medicine doses, follow the instructions on the packe
   "(1800 022 222). In an emergency, or if too much may have been taken, call 000 (Poisons Information Centre 13 11 26).";
 export const REVIEW_TAG = "kit note, awaiting review";
 // Where a passage is in its source, and the link that opens it (a user-added PDF: its blob URL; a kit note: its file).
-export const where = c => typeof c.p === "number" ? `page ${c.p}` : `section "${c.p}"`;
+// A PDF passage: its page and, when the converter found one, its section heading.
+export const where = c => typeof c.p === "number" ? `page ${c.p}` + (c.s ? `, section "${c.s}"` : "") : `section "${c.p}"`;
 export const srcLink = c => c.blob ? `${c.blob}#page=${c.p}` : c.u ? c.u : `pdf/${encodeURIComponent(c.f)}#page=${c.p}`;
 
 // ---- 1. strip every figure

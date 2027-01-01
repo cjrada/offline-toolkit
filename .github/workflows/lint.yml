@@ -44,6 +44,12 @@ jobs:
         run: node tests/test_llm_eval.mjs
       - name: manuals index (python, offline) - superseded passages dropped at build time, kit notes whole, dated and marked for review
         run: python3 tests/test_build_index.py
+      - name: knowledge pipeline (python, offline) - PDF conversion, quality gate, chunk metadata, index manifest, converted-text cache
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
+          python3 tests/test_convert_pdf.py
+      - name: meaning search (node, offline) - manifest check refuses other models' vectors, hybrid ranking, embed_index.mjs
+        run: node tests/test_embed.mjs
       - name: eval replay - saved answers re-scored against Chris's labels (no model; fails if the scorer disagrees with a label)
         run: |
           node tools/llm_eval.mjs --replay

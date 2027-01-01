@@ -3,14 +3,39 @@
 // Source first (quote.js): every source sent to the model is shown first, the whole passage word for word with its
 // citation and link, as soon as the search finishes; the model's text comes under it, labelled as an AI summary,
 // with every figure it writes replaced by [see source]. An empty, cut-off or failed answer never hides the passages.
+// Meaning search (embed.js): the kit's fixed embedding model embeds the question in this browser, and the nearest
+// built-in passages (vectors.bin, made by the same model at build time) are fused with the keyword ranking. The
+// vectors are refused, and keyword search used alone, when the index manifest does not name the shipped model.
 import {createIndex, search, buildMessages, sourceBudget, ANSWER_TOKENS} from "./retrieve.js";
+import {vectorProblem, loadEmbedder} from "./embed.js";
 import {renderAnswer, renderResult, srcLink, where, ANSWER_ID} from "./quote.js";
 import {esc} from "../md.js";
 import {aiContext} from "../ai-status.js";
 const LLM = `${location.protocol}//${location.hostname}:8080/v1/chat/completions`;
 
-let chunks = [], docs = {}, ix = createIndex([]);
-function indexAll(){ ix = createIndex(chunks); }
+let chunks = [], docs = {}, ix = createIndex([]), vec = {vectors: null, dim: 0, note: "", embedder: null};
+function indexAll(){ ix = createIndex(chunks, vec); }
+
+// The built-in passages' vectors, if the index manifest matches the shipped model; else why not (shown on the page).
+async function loadVectors(){
+  const index = window.DOCS_INDEX || {}, n = (index.chunks || []).length;
+  let cfg = null;
+  try { cfg = await (await fetch("embed/embedding.json")).json(); } catch {}
+  let why = vectorProblem(index.manifest, cfg, n);
+  if (!why){
+    try { const buf = await (await fetch(index.manifest.vectors.file)).arrayBuffer();
+      why = vectorProblem(index.manifest, cfg, n, buf.byteLength);
+      if (!why){ vec.vectors = new Float32Array(buf); vec.dim = cfg.dim; vec.embedder = loadEmbedder(cfg, new URL("embed/", location.href).href); }
+    } catch (e){ why = "vectors.bin could not be read"; }
+  }
+  if (vec.embedder) vec.embedder.catch(() => { vec.embedder = null; vec.note = "keyword search only: the embedding model could not be loaded"; showCount(); });
+  vec.note = why ? "keyword search only: " + why : "meaning + keyword search";
+}
+const showCount = () => { $("ndocs").textContent = `${Object.keys(docs).length} PDFs, ${chunks.length} passages · ${vec.note}`; };
+async function questionVector(q){
+  if (!vec.embedder) return null;
+  try { return await (await vec.embedder).query(q); } catch { return null; }
+}
 const $ = id => document.getElementById(id);
 
 // ---- user-added PDFs (IndexedDB) ----
@@ -25,8 +50,7 @@ async function load(){
   const mine = await idb("readonly", st => st.getAll()) || [];
   for (const d of mine){ const url = URL.createObjectURL(d.pdf); docs[d.file] = d.title + " (added in this browser)";
     for (const c of d.chunks) chunks.push({...c, blob:url}); }
-  indexAll();
-  $("ndocs").textContent = `${Object.keys(docs).length} PDFs, ${chunks.length} passages`;
+  indexAll(); showCount();
   $("doclist").innerHTML = Object.entries(docs).map(([f,t]) => `<li>${esc(t)}</li>`).join("");
 }
 function chunkText(text){ text = text.replace(/\s+/g," ").replace(/\.{4,}/g," ").trim(); const out=[]; let i=0;
@@ -51,7 +75,7 @@ $("f").onsubmit = async e => {
   e.preventDefault(); const q = $("q").value.trim(); if(!q) return;
   // Sources sized to the context the AI runs with now (/props, else models.json, else 4096), so the prompt fits.
   const ctx = await aiContext(`${location.protocol}//${location.hostname}`);
-  const hits = search(ix, q, {maxChars: sourceBudget(ctx, q)});
+  const hits = search(ix, q, {maxChars: sourceBudget(ctx, q), qvec: await questionVector(q)});
   const title = c => docs[c.f]||c.f, cite = n => hits[n-1] ? srcLink(hits[n-1]) : null;
   // The passages now, before the AI is asked (and in "search only" mode); the summary box under them stays empty.
   $("result").innerHTML = renderResult(hits, title, where, srcLink);
@@ -73,4 +97,5 @@ $("f").onsubmit = async e => {
   } catch(err){ out.innerHTML = renderAnswer("", {error: String(err)}).html; }
   finally { out.removeAttribute("aria-busy"); }
 };
+await loadVectors();
 await load();

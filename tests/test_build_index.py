@@ -23,13 +23,19 @@ PAGES = {
 }
 
 
+def converted(pages):
+    """Pages of plain text as tools/convert_pdf.py would return them (one paragraph per page)."""
+    return {"converter": {"name": "test", "version": "0", "poppler": "-"}, "pdf_sha256": "0" * 64,
+            "pages": [{"page": n, "md": t, "problems": []} for n, t in enumerate(pages, 1)]}
+
+
 class Superseded(unittest.TestCase):
     def setUp(self):
         self.rules = build_index.load_superseded()
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         for fn in PAGES: open(os.path.join(self.tmp.name, fn), "wb").close()   # only the names are read; pages come from PAGES
-        self.index, self.dropped = build_index.build(notes_dir=NOTES, pdf_dir=self.tmp.name, rules=self.rules, titles={},
-                                                     read_pages=lambda p: PAGES[os.path.basename(p)])
+        self.index, self.dropped, _ = build_index.build(notes_dir=NOTES, pdf_dir=self.tmp.name, rules=self.rules, titles={},
+                                                        read_pdf=lambda p: (converted(PAGES[os.path.basename(p)]), False))
 
     def test_data_file(self):
         titles = json.load(open(os.path.join(ROOT, "tools", "pdf-titles.json"), encoding="utf-8"))
@@ -65,7 +71,7 @@ class Superseded(unittest.TestCase):
 
 class KitNotes(unittest.TestCase):
     def test_whole_sections_boost_and_review_flag(self):
-        index, _ = build_index.build(notes_dir=NOTES, pdf_dir="/nonexistent", rules=[])
+        index, _, _ = build_index.build(notes_dir=NOTES, pdf_dir="/nonexistent", rules=[])
         for fn in sorted(os.listdir(NOTES)):
             body = open(os.path.join(NOTES, fn), encoding="utf-8").read()
             secs = re.split(r"\n(?=## )", body)[1:]

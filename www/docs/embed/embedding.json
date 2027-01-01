@@ -1,0 +1,22 @@
+{
+ "_note": "The kit's fixed embedding model, independent of the LLM (which stays swappable). tools/build_index.py embeds every passage with it at build time (tools/embed_index.mjs) and Ask the Manuals embeds each question with it (www/docs/embed.js). The files are kit-manifest items (embed-model, embed-tokenizer, embed-tokenizer-config, js-onnxruntime-web, js-tokenizers); model_sha256 and tokenizer_sha256 must equal their pins. The index manifest records identity fields (embed.js IDENTITY); the page refuses vectors made with anything else. Changing any of them re-embeds every kit.",
+ "name": "BAAI/bge-small-en-v1.5",
+ "onnx": "Xenova/bge-small-en-v1.5 onnx/model_quantized.onnx (int8)",
+ "revision": "ea104dacec62c0de699686887e3f920caeb4f3e3",
+ "model_sha256": "6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4",
+ "tokenizer_sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+ "dim": 384,
+ "pooling": "cls",
+ "normalize": true,
+ "max_tokens": 512,
+ "query_prefix": "Represent this sentence for searching relevant passages: ",
+ "runtime": "onnxruntime-web 1.31.1 (wasm, 1 thread) + @huggingface/tokenizers 0.3.0",
+ "files": {
+  "model": "model/onnx/model_quantized.onnx",
+  "tokenizer": "model/tokenizer.json",
+  "tokenizer_config": "model/tokenizer_config.json",
+  "ort": "lib/ort.wasm.min.mjs",
+  "tokenizers": "lib/tokenizers.min.mjs",
+  "wasm_dir": "lib/"
+ }
+}

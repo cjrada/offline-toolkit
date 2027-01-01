@@ -631,7 +631,7 @@ await test("context budget: manuals prompt and chat history fit a 4096-token con
     assert.ok(tokens(m) + chat.ANSWER_TOKENS <= ctx, `chat @${ctx}`);
   }
   assert.ok(chat.historyBudget(8192) > chat.historyBudget(4096));
-  assert.match(page("www/docs/rag.js"), /search\(ix, q, \{maxChars: sourceBudget\(ctx, q\)\}\)/);
+  assert.match(page("www/docs/rag.js"), /search\(ix, q, \{maxChars: sourceBudget\(ctx, q\), qvec: await questionVector\(q\)\}\)/);
   assert.match(page("www/docs/rag.js"), /await aiContext\(`\$\{location\.protocol\}\/\/\$\{location\.hostname\}`\)/);
   assert.match(page("www/chat/chat.js"), /historyBudget\(await aiContext\(base\)\)/);
   // chat submit: busy (ctl set, Send disabled) BEFORE the first await, and a cleared turn stops there

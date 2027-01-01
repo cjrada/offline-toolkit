@@ -269,7 +269,7 @@ await test("retrieval names passages: document, page number or note section", ()
 });
 await test("notes index is exactly what tools/build_index.py builds (whole sections, boost, url, review flag)", () => {
   const py = spawnSync("python3", ["-I", "-c", "import json,sys; sys.path.insert(0, sys.argv[1]); import build_index as b; " +
-    "i,_=b.build(pdf_dir='/nonexistent', rules=[]); print(json.dumps(i))", path.join(ROOT, "tools")], {encoding: "utf8"});
+    "i=b.build(pdf_dir='/nonexistent', rules=[])[0]; del i['manifest']; print(json.dumps(i))", path.join(ROOT, "tools")], {encoding: "utf8"});
   assert.equal(py.status, 0, py.stderr);
   assert.deepEqual(NOTES, JSON.parse(py.stdout));
   assert.ok(NOTES.chunks.filter(c => c.f.startsWith("kit-note-")).length >= 12);

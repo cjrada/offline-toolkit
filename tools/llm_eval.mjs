@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// LLM reliability eval for the kit's AI (node 18+, no dependencies). How to run, label and gate: eval/README.md
+// LLM reliability eval for the kit's AI (node 22.12+, no dependencies). How to run, label and gate: eval/README.md
 //
 // Asks the running AI (llamafile / llama-server, OpenAI-compatible API) the questions in tools/llm-eval-cases.json
 // exactly as the kit pages do: Ask the Manuals ("rag") through www/docs/retrieve.js and www/docs/quote.js (the
@@ -338,10 +338,11 @@ const title = docs => c => docs[c.f] || c.f;
 const where = Q.where;   // as the page (quote.js)
 
 // One case's request, exactly as the page builds it.
-export function buildRequest(c, {ix, docs = {}, ctx = DEFAULT_CTX, temperature, seed} = {}){
+// qvec: the question's vector (a kit index with vectors), so retrieval is the page's meaning + keyword search.
+export function buildRequest(c, {ix, docs = {}, ctx = DEFAULT_CTX, temperature, seed, qvec = null} = {}){
   let messages, hits = [], opts;
   if (c.mode === "rag"){
-    hits = R.search(ix, c.question, {maxChars: R.sourceBudget(ctx, c.question)});
+    hits = R.search(ix, c.question, {maxChars: R.sourceBudget(ctx, c.question), qvec});
     messages = R.buildMessages(c.question, hits, title(docs), where); opts = RAG;
   } else {
     messages = chat.messages([...(c.history || []), {role: "user", content: c.question}], chat.historyBudget(ctx)); opts = CHAT;
@@ -357,13 +358,15 @@ export async function runEval({cases, base = "http://127.0.0.1:8080", index, rep
                                retrievalOnly = false, timeout = DEFAULT_TIMEOUT, wait = 120, log = () => {}, save = () => {}} = {}){
   const needIndex = cases.some(c => c.mode === "rag");
   const docsIndex = needIndex ? index : {docs: [], chunks: []};
-  const ix = R.createIndex(docsIndex.chunks), docs = Object.fromEntries(docsIndex.docs.map(d => [d.file, d.title]));
+  const ix = R.createIndex(docsIndex.chunks, {vectors: docsIndex.vectors || null, dim: docsIndex.dim || 0}),
+    docs = Object.fromEntries(docsIndex.docs.map(d => [d.file, d.title]));
   let info = {ctx: 0, model: ""};
   if (!retrievalOnly){ await waitReady(base, wait); info = await aiInfo(base); }
   const useCtx = ctx || info.ctx || DEFAULT_CTX;
   const results = [];
   for (const c of cases){
-    const {body, hits} = buildRequest(c, {ix, docs, ctx: useCtx, temperature, seed});
+    const qvec = c.mode === "rag" && docsIndex.query ? await docsIndex.query(c.question) : null;
+    const {body, hits} = buildRequest(c, {ix, docs, ctx: useCtx, temperature, seed, qvec});
     const retrieval = c.mode === "rag" ? scoreRetrieval(c, hits) : [];
     const r = {id: c.id, mode: c.mode, topic: c.topic || "other", question: c.question, why: c.why || "", retrieval,
                sources: hits.map(h => `${docs[h.f] || h.f}, ${where(h)}`), runs: []};
@@ -612,6 +615,13 @@ async function main(){
     if (spec !== "notes" && !fs.existsSync(spec))
       throw new Error(`${spec} not found: run this from a built kit, pass --index <kit>/www/docs/index.js, or --index notes (kit notes only)`);
     index = loadIndex(spec);
+    if (spec !== "notes"){   // a kit index: its vectors and the query embedder, as the page uses them (or why not)
+      const {openKit} = await import(pathToFileURL(path.join(ROOT, "tools/embed_index.mjs")).href);
+      const kit = await openKit(path.dirname(spec), index);
+      if (kit.problem) console.error(`note: keyword search only: ${kit.problem}`);
+      else { Object.assign(index, {vectors: kit.vectors, dim: kit.cfg.dim, query: kit.embedder.query});
+        console.error(`retrieval: meaning + keyword search (${kit.cfg.name})`); }
+    }
     if (spec === "notes"){
       const skip = cases.filter(needsManuals); cases = cases.filter(c => !needsManuals(c));
       console.error(`note: --index notes searches the kit notes only; skipped ${skip.length} case(s) that need the manuals`);

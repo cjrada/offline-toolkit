@@ -8,6 +8,10 @@
 // The query is stemmed (purify / purified / purifying / purification -> "purif") and lightly expanded:
 // a "make water safe / drinkable / clean" question also looks for the disinfection words (bleach, boil,
 // chlorine, iodine...) at half weight, so the passages with real quantities are found.
+//
+// Meaning search: when the kit's index has vectors (the fixed embedding model, embed.js) and the question has been
+// embedded (opts.qvec), the keyword ranking and the nearest passages by cosine similarity are fused by reciprocal
+// rank (RRF_K), so a passage that says it in other words is found too. Without vectors, keyword search alone.
 
 const STOP = new Set(("a an and are as at be but by can do does for from how i if in into is it its me my of on or our " +
   "so than that the their then there these this to was we what when where which who why will with you your should " +
@@ -63,19 +67,37 @@ const AMOUNT_Q = new RegExp("\\bhow\\s+(?:much|many|long|often|strong)\\b|\\b(?:
 // A question about amounts: an amount word, or "make water safe to drink" (whose answer is a dose).
 export const quantityQuestion = q => AMOUNT_Q.test(q) || wantsSafeWater(q);
 
-export function createIndex(chunks){
+export function createIndex(chunks, {vectors = null, dim = 0} = {}){
   const df = new Map(); let total = 0;
-  // A note section's heading (its page name) counts twice: "Snake bite ..." beats a short section that mentions snake bite.
-  chunks.forEach((c, i) => { c.i = i; c.tf = new Map(); const ts = tok(typeof c.p === "string" ? c.p + "\n" + c.t : c.t); c.len = ts.length; total += ts.length;
+  // A section's heading (a note's page name, a PDF chunk's section) counts twice: "Snake bite ..." beats a short
+  // section that mentions snake bite.
+  chunks.forEach((c, i) => { c.i = i; c.tf = new Map(); const ts = tok([typeof c.p === "string" ? c.p : "", c.s || "", c.t].join("\n")); c.len = ts.length; total += ts.length;
     for (const t of ts) c.tf.set(t, (c.tf.get(t) || 0) + 1);
     for (const t of c.tf.keys()) df.set(t, (df.get(t) || 0) + 1); });
-  return {chunks, df, avgdl: total / Math.max(1, chunks.length)};
+  return {chunks, df, avgdl: total / Math.max(1, chunks.length), vectors, dim};
+}
+
+// The passages nearest to the question vector: [[cosine, chunk]], best first (vectors are normalized, so a dot product).
+export const DENSE_K = 50, RRF_K = 60;
+export function denseRank(ix, qvec, k = DENSE_K){
+  if (!ix.vectors || !qvec) return [];
+  const n = Math.min(ix.chunks.length, ix.vectors.length / ix.dim), out = [];
+  for (let i = 0; i < n; i++){ let s = 0; const o = i * ix.dim; for (let j = 0; j < ix.dim; j++) s += ix.vectors[o + j] * qvec[j];
+    out.push([s, ix.chunks[i]]); }
+  return out.sort((a, b) => b[0] - a[0]).slice(0, k);
 }
 
 // For a question about amounts, a passage scores up to DOSE_BOOST_MAX x more for the dose figures it holds
 // (DOSE_BOOST each, at most DOSE_BOOST_CAP of them): the table with the drops ranks above the prose around it.
 export const DOSE_BOOST = 0.15, DOSE_BOOST_CAP = 8;
-export function scoreAll(ix, q, {figures: useFigures = true} = {}){
+export function scoreAll(ix, q, {figures: useFigures = true, qvec = null} = {}){
+  const kw = keywordScores(ix, q, useFigures), dense = denseRank(ix, qvec);
+  if (!dense.length) return kw;
+  const fused = new Map(), add = (list) => list.forEach(([, c], r) => fused.set(c, (fused.get(c) || 0) + 1 / (RRF_K + r + 1)));
+  add(kw); add(dense);
+  return [...fused].map(([c, s]) => [s, c]).sort((a, b) => b[0] - a[0]);
+}
+function keywordScores(ix, q, useFigures){
   const qt = queryTerms(q), N = ix.chunks.length, k1 = 1.4, b = 0.75, scored = [], dose = useFigures && quantityQuestion(q);
   for (const c of ix.chunks){ let s = 0;
     for (const [t, wt] of qt){ const f = c.tf.get(t); if (!f) continue;
@@ -109,8 +131,8 @@ export const sourceBudget = (ctx, question = "") => Math.max(2000, Math.min(9000
 
 // The top k sources for q: [{f, p, u, blob, t, first, last}], each one or more consecutive chunks of one page,
 // at most maxPerPage sources per page and about maxChars of text in all.
-export function search(ix, q, {k = 6, maxPerPage = 2, maxChars = 9000} = {}){
-  const scored = scoreAll(ix, q), qt = queryTerms(q), picked = [], used = new Set(), perPage = {};
+export function search(ix, q, {k = 6, maxPerPage = 2, maxChars = 9000, qvec = null} = {}){
+  const scored = scoreAll(ix, q, {qvec}), qt = queryTerms(q), picked = [], used = new Set(), perPage = {};
   let chars = 0;
   for (const [, c] of scored){
     if (picked.length >= k) break;
@@ -123,7 +145,7 @@ export function search(ix, q, {k = 6, maxPerPage = 2, maxChars = 9000} = {}){
       used.add(c.i); chars += c.t.length; continue; }
     if (picked.length && chars + c.t.length > maxChars) continue;   // the budget (always at least one source)
     if ((perPage[key] = (perPage[key] || 0) + 1) > maxPerPage) continue;
-    const s = {f: c.f, p: c.p, u: c.u, blob: c.blob, review: c.review, t: c.t, first: c.i, last: c.i};
+    const s = {f: c.f, p: c.p, s: c.s, u: c.u, blob: c.blob, review: c.review, t: c.t, first: c.i, last: c.i};
     used.add(c.i); chars += c.t.length; picked.push(s);
   }
   // Context: the next chunk of the page for every source, then the previous one where the match is at the start.
