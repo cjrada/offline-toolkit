@@ -118,7 +118,7 @@ steps:
         if [ "$$(cat /workspace/fetch.rc)" != 0 ]; then echo "fetch failed: not building"; echo 1 > /workspace/build.rc; exit 0; fi
         rc=0
         # Everything is in the cache by now; anything missing would still be downloaded and verified.
-        { apt-get update -qq && apt-get install -y -qq python3 python3-venv poppler-utils aria2 >/dev/null &&
+        { apt-get update -qq && apt-get install -y -qq python3 python3-venv poppler-utils aria2 nodejs >/dev/null &&
           python3 -m venv /workspace/venv &&
           /workspace/venv/bin/pip install -q --require-hashes --only-binary :all: -r tools/requirements-build.txt &&
           /workspace/venv/bin/python tools/build_kit.py --tier '${_TIER}' --version '${_VERSION}' --frozen \

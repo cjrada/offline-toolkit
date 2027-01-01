@@ -238,6 +238,20 @@ class BuildKit(unittest.TestCase):
 
 
 class RealManifest(unittest.TestCase):
+    def test_index_only_selects_what_the_index_needs(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import build_kit
+        m = build_kit.load_manifest(os.path.join(ROOT, "tools", "kit-manifest.json"))
+        for tier in build_kit.TIERS:
+            items = build_kit.select(m, tier, [])
+            ids = {it["id"] for it in build_kit.index_items(items)}
+            pdfs = {it["id"] for it in items if it["dest"].startswith("www/docs/pdf/")}
+            self.assertTrue(pdfs and pdfs <= ids, tier)
+            self.assertTrue({"embed-model", "embed-tokenizer", "embed-tokenizer-config", "js-onnxruntime-web", "js-tokenizers"} <= ids, tier)
+            sources = {it["source"] for it in items if it["id"] in pdfs and it["kind"] == "zim-extract"}
+            self.assertEqual({i for i in ids if i.startswith("zim-")}, sources, tier + ": only the ZIMs a PDF comes from")
+            self.assertFalse({i for i in ids if i.startswith(("model-", "llamafile", "map-"))}, tier + ": no LLM, no map")
+
     def test_manifest_valid(self):
         r = run(BUILD, "--check", "--tier", "large", "--with", "post-disaster", "--frozen")
         self.assertEqual(r.returncode, 0, r.stderr)

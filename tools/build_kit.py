@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assemble a ready-to-copy Offline Survival Kit from tools/kit-manifest.json.
 
-Run on an internet-connected Linux/macOS box (python3 stdlib only; plus pdftotext for the manuals index
+Run on an internet-connected Linux/macOS box (python3 stdlib only; plus pdftotext and node 18+ for the manuals index
 and Go, or a `pmtiles` binary, for the map). Examples:
 
   python3 tools/build_kit.py --check                 # show what would be downloaded / what is unpinned
@@ -123,6 +123,15 @@ def select(m, tier, optional):
         die("unknown optional item(s): " + ", ".join(sorted(unknown)))
     replaced = {r for it in items for r in it.get("replaces", [])}
     return [it for it in items if it["id"] not in replaced]
+
+
+def index_items(items):
+    """--index-only: just what the manuals index needs (the PDFs and kit files under www/docs/, the embedding model
+    and its runtime, and any ZIM a PDF is extracted from), so CI can rebuild every tier's index without its
+    multi-GB downloads."""
+    docs = [it for it in items if it["dest"].startswith("www/docs/")]
+    sources = {it["source"] for it in docs if it["kind"] == "zim-extract"}
+    return [it for it in items if it in docs or it["id"] in sources]
 
 
 def pinned(it):
@@ -850,10 +859,24 @@ def copy_code(out):
             shutil.copy2(src, dst)
 
 
-def build_index(out):
-    if not shutil.which("pdftotext"):
-        die("pdftotext is needed to build the manuals index (apt install poppler-utils)")
-    subprocess.run([sys.executable, "-I", os.path.join(out, "tools", "build_index.py")], check=True)
+def build_index(out, cache):
+    """The manuals index of the kit: PDFs converted (cache: <cache>/converted, keyed by PDF content + converter),
+    quality-gated, chunked and embedded with the kit's embedding model into www/docs/index.js + vectors.bin."""
+    for tool, pkg in (("pdftotext", "apt install poppler-utils"), ("node", "node 18+")):
+        if not shutil.which(tool):
+            die(f"{tool} is needed to build the manuals index ({pkg})")
+    subprocess.run([sys.executable, "-I", os.path.join(out, "tools", "build_index.py"), "--require-embeddings",
+                    "--cache", os.path.join(cache, "converted")], check=True)
+
+
+def index_manifest(out):
+    """The index manifest (converter, chunking, embedding model, vectors) and gate summary, for KIT-INFO.json."""
+    p = os.path.join(out, "www", "docs", "index-report.json")
+    if not os.path.exists(p):
+        return None
+    with open(p, encoding="utf-8") as fh:
+        rep = json.load(fh)
+    return {**rep["manifest"], "documents": {d["file"]: d["status"] for d in rep["documents"]}}
 
 
 # ---------------------------------------------------------------- outputs
@@ -879,7 +902,7 @@ def write_info(out, tier, items, version, rev, dirty):
     redistributable = all(it.get("redistributable", True) for it in items)
     info = {
         "name": f"offline-toolkit-{tier}", "tier": tier, "version": version,
-        "git_commit": rev, "git_dirty": dirty, "redistributable": redistributable,
+        "git_commit": rev, "git_dirty": dirty, "redistributable": redistributable, "index": index_manifest(out),
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "items": [{"id": it["id"], "version": it.get("version"), "licence": it.get("licence"),
                    "url": it.get("url") or f"zim:{it.get('source')}/{it.get('entry')}", "commit": it.get("commit"),
@@ -960,6 +983,8 @@ def main(argv=None):
     ap.add_argument("--pmtiles", help="path to an existing pmtiles/go-pmtiles binary")
     ap.add_argument("--version", help="kit version label (default <yyyymmdd>-<commit>); [0-9A-Za-z._-]+")
     ap.add_argument("--no-index", action="store_true", help="skip rebuilding www/docs/index.js")
+    ap.add_argument("--index-only", action="store_true",
+                    help="only the items the manuals index needs (PDFs, embedding model, their ZIMs): a kit to check the index")
     ap.add_argument("--jobs", type=int, default=3, metavar="N", help="download N items at once (default 3)")
     ap.add_argument("--no-aria2c", action="store_true", help="never use aria2c, even if it is installed")
     ap.add_argument("--no-mirrors", action="store_true", help="only use the manifest URL (no Kiwix metalink mirrors)")
@@ -979,6 +1004,8 @@ def main(argv=None):
         if x not in known:
             die(f"unknown item {x!r}")
     items = [it for it in items if it["id"] not in a.skip and (not a.only or it["id"] in a.only)]
+    if a.index_only:
+        items = index_items(items)
     unpinned = [it["id"] for it in items if not pinned(it)]
 
     if a.check:
@@ -1056,7 +1083,7 @@ def main(argv=None):
     summary(items)
     log(f"downloads and assembly took {fmt_dur(time.time() - t0)}")
     if not a.no_index:
-        build_index(out)
+        build_index(out, cache)
 
     rev, dirty, epoch = git_rev()
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", epoch))

@@ -18,3 +18,7 @@ dist/
 __pycache__/
 www/models.json
 eval-results/
+www/docs/embed/model/
+www/docs/embed/lib/
+www/docs/vectors.bin
+www/docs/index-report.json

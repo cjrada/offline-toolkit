@@ -1,0 +1,159 @@
+name: knowledge
+# Rebuilds the manuals index of all three kits (small, medium, large) whenever the sources or the pipeline change:
+# the PDFs (pinned in tools/kit-manifest.json), the kit notes, the converter (tools/convert_pdf.py), the chunking
+# (tools/build_index.py) or the embedding model and code (www/docs/embed/embedding.json, www/docs/embed.js,
+# tools/embed_index.mjs). Each tier is built with build_kit.py --index-only: the PDFs, the ZIMs they are extracted
+# from and the embedding model, not the multi-GB libraries and LLMs (the full kits are built by publish.yml and
+# Cloud Build, with the same index step). Converted text is cached by PDF content hash + converter version
+# (actions/cache here, dist/cache/converted locally), so only new or changed PDFs are converted again.
+# The quality gate report of every tier is in the job summary and the artifact. The retrieval accuracy eval runs
+# after the build, in its own job, and never fails the workflow (continue-on-error).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - tools/kit-manifest.json
+      - tools/pdf-titles.json
+      - tools/superseded-passages.json
+      - www/docs/notes/**
+      - tools/convert_pdf.py
+      - tools/build_index.py
+      - tools/embed_index.mjs
+      - tools/build_kit.py
+      - www/docs/embed.js
+      - www/docs/embed/embedding.json
+      - www/docs/retrieve.js
+      - tools/llm-eval-cases.json
+      - .github/workflows/knowledge.yml
+  push:
+    branches: [main, dev]
+    paths:
+      - tools/kit-manifest.json
+      - tools/pdf-titles.json
+      - tools/superseded-passages.json
+      - www/docs/notes/**
+      - tools/convert_pdf.py
+      - tools/build_index.py
+      - tools/embed_index.mjs
+      - tools/build_kit.py
+      - www/docs/embed.js
+      - www/docs/embed/embedding.json
+      - www/docs/retrieve.js
+      - tools/llm-eval-cases.json
+      - .github/workflows/knowledge.yml
+permissions: {}
+concurrency:
+  group: knowledge-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: "build the index of the small, medium and large kits"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes --only-binary :all: -r tools/requirements-build.txt
+          node --version && pdftotext -v
+          echo "WORK=$RUNNER_TEMP/knowledge" >> "$GITHUB_ENV"
+
+      - name: Restore converted text (PDF content hash + converter version)
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/knowledge/cache/converted
+          key: converted-${{ hashFiles('tools/convert_pdf.py', 'tools/kit-manifest.json') }}
+          restore-keys: converted-
+
+      - name: Build the index of each tier
+        run: |
+          for tier in small medium large; do
+            echo "::group::$tier"
+            "$RUNNER_TEMP/venv/bin/python" tools/build_kit.py --tier "$tier" --index-only --frozen \
+              --out "$WORK/kit-$tier" --cache "$WORK/cache"
+            echo "::endgroup::"
+          done
+          # Only the index and what the page and the eval need to read it; the download cache goes.
+          find "$WORK/cache" -mindepth 1 -maxdepth 1 ! -name converted -exec rm -rf {} +
+          for tier in small medium large; do
+            mkdir -p "$WORK/out/$tier"
+            cp -r "$WORK/kit-$tier/www/docs" "$WORK/out/$tier/docs"
+            cp "$WORK/kit-$tier/KIT-INFO.json" "$WORK/out/$tier/"
+            rm -rf "$WORK/out/$tier/docs/pdf" "$WORK/out/$tier/docs/lib"
+          done
+
+      - name: Quality gate report
+        if: always()
+        run: |
+          python3 - "$WORK" >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, os, sys
+          work = sys.argv[1]
+          print("## Manuals index: quality gate\n")
+          for tier in ("small", "medium", "large"):
+              p = os.path.join(work, "out", tier, "docs", "index-report.json")
+              if not os.path.exists(p):
+                  print(f"**{tier}**: no report (the build failed)\n"); continue
+              rep = json.load(open(p)); m = rep["manifest"]
+              print(f"**{tier}** · converter {m['converter']['name']} v{m['converter']['version']} (poppler {m['converter']['poppler']}) · "
+                    f"chunks {m['chunking']['chunk_chars']}/{m['chunking']['overlap_chars']} · "
+                    f"embedding {(m['embedding'] or {}).get('name')} · {(m['vectors'] or {}).get('count')} vectors\n")
+              print("| PDF | status | usable pages | chunks | converted | problems |\n|---|---|---|---|---|---|")
+              for d in rep["documents"]:
+                  probs = "; ".join(f"p{x['page']} {x['problem']}" if x["page"] else x["problem"] for x in d["problems"][:6])
+                  print(f"| {d['file']} | {d['status']} | {d['usable_pages']}/{d['pages']} | {d['chunks']} | "
+                        f"{'cached' if d['cached'] else 'now'} | {probs}{' ...' if len(d['problems']) > 6 else ''} |")
+                  if d["status"] != "ok":
+                      kind = "error" if d["status"] == "failed" else "warning"
+                      print(f"::{kind}::{tier}: {d['file']} {d['status']} the quality gate ({len(d['problems'])} problem(s))", file=sys.stderr)
+              print()
+          EOF
+
+      - name: Save the indexes and gate reports (artifact)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: knowledge-${{ github.run_id }}
+          path: ${{ env.WORK }}/out
+          if-no-files-found: error
+          retention-days: 30
+
+  eval:
+    name: "retrieval accuracy eval (does not block)"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: knowledge-${{ github.run_id }}
+          path: ${{ runner.temp }}/out
+      - name: Retrieval eval of each tier (meaning + keyword search, no model)
+        run: |
+          rc=0
+          for tier in small medium large; do
+            echo "::group::$tier"
+            node tools/llm_eval.mjs --retrieval-only --index "$RUNNER_TEMP/out/$tier/docs/index.js" --out "$RUNNER_TEMP/eval/$tier" || rc=1
+            { echo "## Retrieval eval: $tier"; sed -n '1,/^| Case/p' "$RUNNER_TEMP/eval/$tier/report.md" | sed '$d'; } >> "$GITHUB_STEP_SUMMARY" || true
+            echo "::endgroup::"
+          done
+          exit $rc
+      - name: Save the eval reports (artifact)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: knowledge-eval-${{ github.run_id }}
+          path: ${{ runner.temp }}/eval
+          if-no-files-found: warn
+          retention-days: 30

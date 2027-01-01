@@ -176,9 +176,11 @@ models/                      qwen3-4b-instruct-2507-q4_k_m.gguf (2.5 GB) + qwen3
 library/                     Kiwix ZIMs: WikiMed mini (166 MB), zimgit Water, Medicine, Knots (~115 MB), Wikivoyage nopic, Outdoors SE
                              (saved without the date in the name, e.g. wikipedia_en_medicine_mini.zim; KIT-INFO.json records the dated source)
 www/index.html               home page
-www/docs/                    Ask-the-Manuals (RAG): index.js (prebuilt), rag.js, pdf/, notes/, lib/pdf.js
+www/docs/                    Ask-the-Manuals (RAG): index.js + vectors.bin (built), index-report.json (quality gate), rag.js, pdf/, notes/,
+                             lib/pdf.js, embed/ (the fixed embedding model, ~70 MB, and embedding.json)
 www/maps/                    australia.pmtiles (2.2 GB, all of Australia to street level) + MapLibre viewer, fonts, sprites
-tools/build_index.py         rebuild the manuals index (needs python3 + pdftotext; only for rebaking)
+tools/build_index.py         rebuild the manuals index (needs python3 + pdftotext, node to embed; only for rebaking)
+tools/convert_pdf.py         PDF -> clean Markdown pages + the quality gate (used by build_index.py)
 tools/pick-model.sh / .ps1   automatic model choice used by start.sh / start.bat
 tools/build_kit.py           builds the whole kit from tools/kit-manifest.json (hash-pinned downloads)
 tools/publish_r2.py          publishes a built kit zip to Cloudflare R2 (create-only versions, verify, manifests, retention 3/2/1)
@@ -223,10 +225,14 @@ The notice text lives in `tools/ai-notice.json` and is shared by the home, chat 
 downloads site.
 
 ### Ask the Manuals (RAG) - how it works
-Python-free at run time. `www/docs/index.js` holds ~2,200 pre-chunked passages from the PDFs. The page does
-BM25 keyword search in the browser (`www/docs/retrieve.js`: light stemming, so purify / purifying /
-purification match, and a "safe / drinkable water" question also looks for bleach, boiling, chlorine and iodine
-passages), sends the top 6 sources to the local model, each with the next passage of its page (a table is often
+Python-free at run time. `www/docs/index.js` holds the passages, chunked at build time from clean text
+converted from the PDFs (see [How the manuals index is rebuilt](#how-the-manuals-index-is-rebuilt)), and
+`vectors.bin` their embeddings. The page searches in the browser two ways and fuses the two rankings: BM25
+keyword search (`www/docs/retrieve.js`: light stemming, so purify / purifying / purification match, and a
+"safe / drinkable water" question also looks for bleach, boiling, chlorine and iodine passages) and meaning
+search, where the kit's fixed embedding model (`www/docs/embed.js`) embeds the question and finds the nearest
+passages. The page says which it uses next to the library count; it falls back to keyword search alone, and says
+why, when the index's vectors were not made with the shipped model. It sends the top 6 sources to the local model, each with the next passage of its page (a table is often
 split across two passages; all sources together are sized to the context the AI runs with (llama.cpp `/props`, else `models.json`): ~4,750
 characters at 4096, 9,000 at 8192 and up), and tells it to answer only the question asked, only from these sources, citing
 [n], and never to write a number or amount itself.
@@ -268,9 +274,56 @@ phrases, why, the kit note to use instead, date added). For example, the 2002 US
 for snake bite is **wrong for Australia**.
 
 Add documents:
-* **Any OS, no tools:** Ask-the-Manuals -> "add your own PDFs" (parsed in-browser with pdf.js, stored in that browser only).
+* **Any OS, no tools:** Ask-the-Manuals -> "add your own PDFs" (parsed in-browser with pdf.js, stored in that browser only;
+  keyword search only, as they have no vectors).
 * **Bake into the drive:** copy PDFs to `www/docs/pdf/` (titles in `tools/pdf-titles.json`, kept out of the PDF shelf), text notes to `www/docs/notes/`,
-  then run `python3 tools/build_index.py`.
+  then run `python3 tools/build_index.py` in the kit (or pin the PDF in `tools/kit-manifest.json` and rebuild the kit).
+
+#### How the manuals index is rebuilt
+`tools/build_kit.py` runs `tools/build_index.py` in every kit it builds (small, medium and large alike). Each step:
+
+1. **Convert** (`tools/convert_pdf.py`): each PDF becomes clean Markdown, one entry per page. It uses `pdftotext
+   -bbox-layout` (poppler). Two-column pages are read column by column. Headings become `#`/`##`/`###` by text
+   size, and tables are rebuilt as Markdown tables with their header row. Running headers and footers, page
+   numbers, hyphenated line breaks, ligatures and TOC dots are cleaned up.
+2. **Quality gate**: before anything is chunked, each page is checked. A page that is empty or near-empty (a scan,
+   a picture) or garbled (mis-encoded fonts, mojibake, control characters) is left out. A table that could not be
+   rebuilt is dropped from its page. A PDF with fewer than half of its pages usable **fails** and is not indexed.
+   All of it goes into `www/docs/index-report.json` (per PDF: status ok / flagged / failed, usable pages, chunks,
+   each problem with its page). The build prints it too, and the `knowledge` workflow puts it in the job summary.
+3. **Chunk**: up to 900 characters. A chunk never spans two sections or two pages. A table keeps its header row,
+   also when it is split. Long paragraphs are cut with a 150-character overlap. Every chunk carries its document
+   (`f`), page (`p`) and section heading (`s`), so citations read *Document, page 12, section "Chlorine bleach"* and
+   link to that page.
+4. **Embed** (`tools/embed_index.mjs`): every chunk goes through the kit's one fixed embedding model,
+   BAAI/bge-small-en-v1.5 (int8 ONNX, pinned by revision and sha256 in `tools/kit-manifest.json` and
+   `www/docs/embed/embedding.json`). It runs on onnxruntime-web with the page's own code (`www/docs/embed.js`), so
+   questions at run time are embedded the same way. The model ships in every kit and does not depend on the LLM,
+   which stays swappable.
+5. **Manifest**: `DOCS_INDEX.manifest` (and `KIT-INFO.json` → `index`) records the converter (name, version,
+   poppler version), the chunking settings, the embedding model (name, revision, file hashes, pooling, query
+   prefix) and the vectors (count, size, sha256). At run time the page refuses vectors whose manifest does not
+   match the shipped `embedding.json`, or whose count or size is wrong.
+
+**Caching and what a change rebuilds.** Converted text is cached as
+`<cache>/converted/<sha256 of the PDF>-<converter key>.json`. The converter key covers `CONVERTER_VERSION` in
+`convert_pdf.py` and the poppler version. The default cache is `dist/cache/converted`; a kit build uses the
+`converted/` folder of its `--cache`.
+* New or changed PDF: only that PDF is converted again. A renamed or copied PDF is the same content, so the cache
+  is still used.
+* Change to the converter: bump `CONVERTER_VERSION` and every PDF is converted again.
+* Change to the chunking settings (`CHUNK`, `OVERLAP`, `MIN_CHUNK` in `build_index.py`) or to the embedding model
+  (`embedding.json` plus its kit-manifest items, changed together; a test checks they agree): nothing is converted
+  again. Every kit re-chunks from the cached text and re-embeds every chunk. Vectors are never reused across
+  builds.
+
+**Automation.** `.github/workflows/knowledge.yml` runs on any change to the sources (kit manifest, PDF titles,
+superseded passages, kit notes) or the pipeline (converter, chunking, embedding, retrieval, eval cases). It builds
+the index of all three tiers with `build_kit.py --index-only`, which takes only the PDFs, the ZIMs they are
+extracted from and the embedding model, not the multi-GB libraries and LLMs. It keeps the converted-text cache
+between runs (actions/cache) and uploads each tier's index and gate report. A second job then runs the retrieval
+accuracy eval (`llm_eval.mjs --retrieval-only`, meaning + keyword search) on each tier. That job is
+`continue-on-error` and never blocks the build. Full kits (`publish.yml`, Cloud Build) run the same index step.
 
 ### Maps
 `www/maps/australia.pmtiles` is a Protomaps (OpenStreetMap) vector extract of Australia (bbox 112.5,-44,154,-9.5,
@@ -379,6 +432,13 @@ The full disclaimer (not professional advice, AI mistakes, dated content, no war
   (wrong, garbled, empty, cut off, refused, AI unreachable), and empty or cut-off answers.
 * Manuals index (`tests/test_build_index.py`): superseded passages are dropped at build time; kit notes stay
   whole, dated, sourced and marked for review.
+* Knowledge pipeline (`tests/test_convert_pdf.py`, offline, in CI with poppler): conversion (page boundaries,
+  headings, two-column order, tables, furniture), the quality gate (empty, garbled, broken tables, failed PDFs),
+  chunk metadata (document, page, section; tables keep their header), the index manifest and the converted-text
+  cache (only new or changed PDFs convert; converter changes convert all; chunking changes re-chunk from cache).
+* Meaning search (`tests/test_embed.mjs`): the manifest check refuses vectors of any other model or size, hybrid
+  ranking, `embed_index.mjs` refusing unpinned model files; with the real model present (`EMBED_DOCS=<kit>/www/docs`),
+  embeddings are normalized, deterministic and find paraphrases.
 * LLM eval (`tests/test_llm_eval.mjs`, offline, in CI):
   * the cases file and the scorer on good and bad answers;
   * needs-review on `forbid` hits;
