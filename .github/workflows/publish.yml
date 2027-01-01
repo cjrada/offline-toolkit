@@ -9,12 +9,17 @@
 #   medium/large  -> too big for a runner: `build` is skipped and `publish` submits the build to
 #                    Cloud Build (cloudbuild.yaml, 600 GB disk), which uploads straight to R2 with the same
 #                    publisher, reading the R2 credentials from Secret Manager.
+#   test_build    -> small only, from ANY branch: runs just the `build` job (no secrets, no environment,
+#                    no id-token, contents: read), versioned test-<commit>, and keeps the zip, its .sha256
+#                    and KIT-INFO.json as 7-day run artifacts. publish and pages never run, so nothing is
+#                    uploaded to R2 or GCS and Cloud Build is never started.
 #   pages         -> after a successful, non-dry-run publish only: rebuilds the downloads page from the
 #                    public manifests (no secrets; github-pages environment).
 # GCS is now only Cloud Build's private download cache: nothing here uploads kits to GCS or deletes from it.
 #
 # Safe for a PUBLIC repository:
-#  * Runs only on a v* tag push or a manual run, and only on refs/heads/main or refs/tags/v*.
+#  * Runs only on a v* tag push or a manual run, and only on refs/heads/main or refs/tags/v*; the one
+#    exception is a manual test_build, which runs only the credential-free build job on any branch.
 #    There are no pull_request / pull_request_target / issue triggers, so forks never reach it.
 #  * Only the publish job uses the `gcs-publish` environment (required reviewer; deployment refs: main
 #    and v* tags). Only publish (for Cloud Build) and pages (for deploy-pages) may request an OIDC token.
@@ -38,7 +43,7 @@
 name: publish-kit
 # Tag pushes have no inputs: they always publish the small tier, versioned by the tag name. The default
 # workflow_dispatch version (yyyymmdd-<commit>) cannot be computed here; the summary shows the resolved one.
-run-name: "publish-kit · ${{ inputs.tier || 'small' }} · ${{ inputs.version || (github.event_name == 'push' && github.ref_name) || 'auto version' }} · ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'dry run' || 'publish' }}${{ (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')) && format(' · {0} (not main or v* tag, skipped)', github.ref_name) || '' }}"
+run-name: "${{ inputs.test_build && format('publish-kit · TEST BUILD, not published · small · {0}', github.ref_name) || format('publish-kit · {0} · {1} · {2}{3}', inputs.tier || 'small', inputs.version || (github.event_name == 'push' && github.ref_name) || 'auto version', (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'dry run' || 'publish', (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')) && format(' · {0} (not main or v* tag, skipped)', github.ref_name) || '') }}"
 on:
   push:
     tags: ['v*']
@@ -57,6 +62,10 @@ on:
         description: "Build and check, but do not upload"
         type: boolean
         default: true
+      test_build:
+        description: "TEST BUILD: small kit from this branch as a 7-day run artifact; never publishes, no secrets (tier, version and dry_run are ignored)"
+        type: boolean
+        default: false
 permissions: {}
 concurrency:
   group: publish-kit-${{ github.ref }}
@@ -64,11 +73,13 @@ concurrency:
 jobs:
   # ---------------- small: build with no cloud access ----------------
   build:
-    name: "build · small kit on a GitHub runner (no cloud access)"
+    name: "${{ inputs.test_build && format('TEST BUILD · small kit from {0} (not published, no cloud access)', github.ref_name) || 'build · small kit on a GitHub runner (no cloud access)' }}"
+    # A test build runs on any ref: this job has no secrets, environment or id-token either way.
     if: >-
       github.repository == 'cjrada/offline-toolkit' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
-      (github.event_name == 'push' || inputs.tier == 'small')
+      (((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+        (github.event_name == 'push' || inputs.tier == 'small')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.test_build))
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
@@ -94,7 +105,10 @@ jobs:
           IN_DRY_RUN: ${{ inputs.dry_run }}
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          TEST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.test_build }}
         run: |
+          # Test build: always small, always test-<commit>, whatever the other inputs say.
+          [ "$TEST_BUILD" = true ] && { IN_TIER=small; IN_VERSION="test-$(git rev-parse --short=8 HEAD)"; IN_DRY_RUN=true; export IN_TIER IN_VERSION IN_DRY_RUN; }
           sh tools/ci_inputs.sh
           grep -qx 'tier=small' "$GITHUB_OUTPUT" || { echo "::error::the build job only builds the small tier"; exit 1; }
 
@@ -152,14 +166,45 @@ jobs:
           echo "sha256 $sha  $name ($size bytes)"
           { echo "zip_name=$name"; echo "zip_path=$WORK/$name"; echo "sha256=$sha"; echo "size=$size"; } >> "$GITHUB_OUTPUT"
 
-      - name: Hand the zip to the publish job
+      - name: "${{ inputs.test_build && 'Test build: upload the kit zip (7-day artifact)' || 'Hand the zip to the publish job' }}"
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ steps.hash.outputs.zip_path }}
           archive: false          # upload the zip as-is (artifact name = file name); no zip-in-zip
           if-no-files-found: error
-          retention-days: 1       # the minimum; approve the publish job within a day or re-run the workflow
+          # 1 = the minimum; approve the publish job within a day or re-run the workflow. A test build keeps it 7 days.
+          retention-days: ${{ inputs.test_build && 7 || 1 }}
+
+      - name: "Test build: keep the .sha256 and KIT-INFO.json"
+        id: testinfo
+        if: inputs.test_build
+        env:
+          ZIP: ${{ steps.hash.outputs.zip_path }}
+          ZIP_NAME: ${{ steps.hash.outputs.zip_name }}
+          SHA256: ${{ steps.hash.outputs.sha256 }}
+        run: |
+          d="$RUNNER_TEMP/test-build-info" && mkdir "$d"
+          echo "$SHA256  $ZIP_NAME" > "$d/$ZIP_NAME.sha256"
+          python3 -I - "$ZIP" "$d/KIT-INFO.json" <<'EOF'
+          import sys, zipfile
+          zf = zipfile.ZipFile(sys.argv[1])
+          names = [n for n in zf.namelist() if n.count("/") == 1 and n.endswith("/KIT-INFO.json")]
+          if len(names) != 1:
+              sys.exit("expected one top-level KIT-INFO.json in the zip")
+          open(sys.argv[2], "wb").write(zf.read(names[0]))
+          EOF
+          echo "dir=$d" >> "$GITHUB_OUTPUT"
+
+      - name: "Test build: upload the .sha256 and KIT-INFO.json"
+        id: testupload
+        if: inputs.test_build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TEST-BUILD-info-${{ steps.cfg.outputs.version }}
+          path: ${{ steps.testinfo.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Job summary
         if: always()
@@ -181,8 +226,41 @@ jobs:
           S_CHECK: ${{ steps.check.outcome }}
           S_HASH: ${{ steps.hash.outcome }}
           S_UPLOAD: ${{ steps.upload.outcome }}
+          TEST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.test_build }}
+          S_TESTUPLOAD: ${{ steps.testupload.outcome }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           clean() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._/+-'; }
+          if [ "$TEST_BUILD" = true ]; then
+            {
+              echo "# TEST BUILD: not published"
+              echo
+              echo "Small kit built from a branch for testing only. **Nothing was uploaded** (no R2, no GCS, no Cloud Build);"
+              echo "this job has no secrets, no environment and no OIDC token. The publish and pages jobs do not run."
+              echo
+              echo "| | |"
+              echo "|---|---|"
+              echo "| branch | \`$(clean "$REF_NAME")\` |"
+              echo "| commit | \`$(clean "$SHA")\` |"
+              echo "| version | \`$(clean "$VERSION")\` |"
+              echo "| zip | \`$(clean "$ZIP_NAME")\` |"
+              [ -n "$SIZE" ] && echo "| size | $(awk -v b="$(clean "$SIZE")" 'BEGIN { printf "%.2f GB (%d bytes)", b / 1e9, b }') |"
+              echo "| sha256 | \`$(clean "$SHA256")\` |"
+              echo
+              echo "| step | outcome |"
+              echo "|---|---|"
+              echo "| validate inputs and manifest pins | ${S_CFG:-not run} |"
+              echo "| build the small kit (--frozen) | ${S_KIT:-not run} |"
+              echo "| publishability check (offline, no upload) | ${S_CHECK:-not run} |"
+              echo "| hash the zip | ${S_HASH:-not run} |"
+              echo "| upload the zip (7-day artifact) | ${S_UPLOAD:-not run} |"
+              echo "| upload .sha256 + KIT-INFO.json (7-day artifact) | ${S_TESTUPLOAD:-not run} |"
+              echo
+              echo "Download both from **Artifacts** at the bottom of this run's page. The zip artifact is the kit zip itself;"
+              echo "check it with \`sha256sum -c $(clean "$ZIP_NAME").sha256\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           ver=$(clean "$VERSION"); [ -n "$ver" ] || ver="not resolved (input: '$(clean "$IN_VERSION")'; default: tag name on a tag push, else yyyymmdd-<commit>)"
           dry=$DRY_RUN; [ -n "$dry" ] || { [ "$EVENT" = workflow_dispatch ] && [ "$IN_DRY_RUN" = true ] && dry=true || dry=false; }
           {
@@ -230,7 +308,8 @@ jobs:
       github.repository == 'cjrada/offline-toolkit' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
       (needs.build.result == 'success' ||
-       (needs.build.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.tier != 'small'))
+       (needs.build.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.tier != 'small')) &&
+      !inputs.test_build
     runs-on: ubuntu-24.04
     timeout-minutes: 360  # GitHub's maximum; the medium/large step below gives up waiting at 350 minutes
     environment: gcs-publish
@@ -611,7 +690,7 @@ jobs:
     name: "pages · update the downloads page"
     needs: publish
     if: >-
-      !cancelled() &&
+      !cancelled() && !inputs.test_build &&
       github.repository == 'cjrada/offline-toolkit' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
       needs.publish.result == 'success' && needs.publish.outputs.published == 'true' &&
@@ -626,7 +705,7 @@ jobs:
   # Runs even when build/publish were skipped (refs other than main / v*), failed or were cancelled.
   # No environment, no permissions, no secrets, no checkout: only job outputs and the github context.
   summary:
-    name: "summary · ${{ inputs.tier || 'small' }} · ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'dry run' || 'publish' }}"
+    name: "summary · ${{ inputs.test_build && 'small · TEST BUILD, not published' || format('{0} · {1}', inputs.tier || 'small', (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'dry run' || 'publish') }}"
     needs: [build, publish]
     if: always() && github.repository == 'cjrada/offline-toolkit'
     runs-on: ubuntu-24.04
@@ -660,8 +739,20 @@ jobs:
           CB_ID: ${{ needs.publish.outputs.cloud_build_id }}
           CB_URL: ${{ needs.publish.outputs.cloud_build_url }}
           CB_STATUS: ${{ needs.publish.outputs.cloud_build_status }}
+          TEST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.test_build }}
         run: |
           clean() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._/+-'; }
+          if [ "$TEST_BUILD" = true ]; then
+            head="TEST BUILD ($BUILD_RESULT), not published"
+            {
+              echo "# publish-kit: $head"
+              echo
+              echo "Small kit test build from \`$(clean "$REF")\` at \`$(clean "$SHA")\`. publish and pages were skipped:"
+              echo "nothing went to R2 or GCS and Cloud Build was not started. Details and the artifacts: the build job above."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=publish-kit TEST BUILD::$head"
+            exit 0
+          fi
           url() { printf '%s' "$1" | grep -Eqx 'https://[A-Za-z0-9._/?=&%+~-]+' && printf '%s' "$1"; return 0; }
           tier=$(clean "${TIER:-${IN_TIER:-small}}"); ref=$(clean "$REF")
           ver=$(clean "$VERSION"); [ -n "$ver" ] || ver="not resolved (input: '$(clean "$IN_VERSION")'; default: tag name on a tag push, else yyyymmdd-<commit>)"

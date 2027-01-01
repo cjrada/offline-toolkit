@@ -222,7 +222,13 @@ def check(text):
         problems.append(f"publish job must run in the gcs-publish environment, got {publish.get('environment')!r}")
 
     # upload in build
-    ups = steps_using(build, "actions/upload-artifact")
+    test_ups = [s for s in steps_using(build, "actions/upload-artifact") if norm(s.get("if")) == "inputs.test_build"]
+    ups = [s for s in steps_using(build, "actions/upload-artifact") if s not in test_ups]
+    if len(test_ups) > 1:
+        problems.append(f"build job may have at most one test-build upload-artifact step, found {len(test_ups)}")
+    for up in test_ups:
+        if not SHA_PIN.search(str(up["uses"])):
+            problems.append(f"upload-artifact is not pinned to a full commit SHA: {up['uses']}")
     if len(ups) != 1:
         problems.append(f"build job needs exactly one actions/upload-artifact step, found {len(ups)}")
     else:
@@ -255,13 +261,16 @@ def check(text):
 
 
 # ---------------- gating and visibility (real workflow only) ----------------
+# The build job also runs a manual test_build on any ref: it has no secrets, environment or id-token.
 BUILD_IF = ("github.repository == 'cjrada/offline-toolkit' && "
-            "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && "
-            "(github.event_name == 'push' || inputs.tier == 'small')")
+            "(((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && "
+            "(github.event_name == 'push' || inputs.tier == 'small')) || "
+            "(github.event_name == 'workflow_dispatch' && inputs.test_build))")
 PUBLISH_IF = ("!cancelled() && github.repository == 'cjrada/offline-toolkit' && "
               "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && "
               "(needs.build.result == 'success' || (needs.build.result == 'skipped' && "
-              "github.event_name == 'workflow_dispatch' && inputs.tier != 'small'))")
+              "github.event_name == 'workflow_dispatch' && inputs.tier != 'small')) && "
+              "!inputs.test_build")
 
 
 def norm(v):
@@ -306,6 +315,11 @@ def check_gating_and_visibility(text):
         problems.append(f"build job if: changed: {norm(build.get('if'))!r}")
     if norm(publish.get("if")) != PUBLISH_IF:
         problems.append(f"publish job if: changed: {norm(publish.get('if'))!r}")
+    # test_build: small only, and the build job refuses any other tier whatever the inputs say
+    bcfg = next((s for s in build.get("steps") or [] if isinstance(s, dict) and s.get("id") == "cfg"), {})
+    brun = str(bcfg.get("run", ""))
+    if 'IN_TIER=small' not in brun or "grep -qx 'tier=small'" not in brun:
+        problems.append("build job cfg step must force tier small for a test build and refuse any other tier")
     if publish.get("needs") != "build":
         problems.append(f"publish job must need build, got {publish.get('needs')!r}")
     if publish.get("permissions") != {"contents": "read", "id-token": "write"}:
@@ -459,7 +473,8 @@ def check_gating_and_visibility(text):
             problems.append(f"pages job permissions must be contents: read, pages: write, id-token: write, got {pg.get('permissions')!r}")
         c = norm(pg.get("if"))
         for need in ("!cancelled()", "needs.publish.result == 'success'", "needs.publish.outputs.published == 'true'",
-                     "needs.publish.outputs.dry_run != 'true'", "github.repository == 'cjrada/offline-toolkit'"):
+                     "needs.publish.outputs.dry_run != 'true'", "github.repository == 'cjrada/offline-toolkit'",
+                     "!inputs.test_build"):
             if need not in c:
                 problems.append(f"pages job must run only after a successful real publish (missing {need!r})")
         raw = code_only(job_text(text, "pages"))
@@ -682,7 +697,13 @@ def mutation_test(text):
     bad("    timeout-minutes: 5\n    permissions: {}\n", "    timeout-minutes: 5\n    permissions:\n      id-token: write\n",
         "id-token", "summary id-token")
     bad("        type: boolean\n        default: true\n", "        type: boolean\n        default: false\n", "dry_run", "dry_run default")
-    bad("      (github.event_name == 'push' || inputs.tier == 'small')\n", "      true\n", "build job if", "build if changed")
+    bad("        (github.event_name == 'push' || inputs.tier == 'small')) ||\n", "        true) ||\n", "build job if", "build if changed")
+    bad("       (github.event_name == 'workflow_dispatch' && inputs.test_build))\n", "       true)\n", "build job if", "test build on any event")
+    bad("inputs.tier != 'small')) &&\n      !inputs.test_build\n",
+        "inputs.tier != 'small'))\n", "publish job if", "publish runs on a test build")
+    bad("      !cancelled() && !inputs.test_build &&\n", "      !cancelled() &&\n",
+        "!inputs.test_build", "pages runs on a test build")
+    bad("IN_TIER=small; ", "", "force tier small", "test build tier not forced")
     pub_if = ("      !cancelled() &&\n      github.repository == 'cjrada/offline-toolkit' &&\n"
               "      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&\n      (needs.build.result")
     bad(pub_if, pub_if.replace("!cancelled()", "always()"), "publish job if", "publish if changed")
