@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// LLM reliability eval for the kit's AI (node 18+, no dependencies). How to run, label and gate: eval/README.md
+// LLM reliability eval for the kit's AI (node 22.12+, no dependencies). How to run, label and gate: eval/README.md
 //
 // Asks the running AI (llamafile / llama-server, OpenAI-compatible API) the questions in tools/llm-eval-cases.json
 // exactly as the kit pages do: Ask the Manuals ("rag") through www/docs/retrieve.js and www/docs/quote.js (the

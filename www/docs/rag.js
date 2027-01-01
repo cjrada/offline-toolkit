@@ -67,8 +67,7 @@ $("add").onchange = async e => {
     await idb("readwrite", st => st.put({file:file.name, title:file.name.replace(/\.pdf$/i,""), pdf:file, chunks:cs}));
     $("addStatus").textContent = `added ${file.name}: ${pdf.numPages} pages, ${cs.length} passages`;
   }
-  await loadVectors();
-await load();
+  await load();
 };
 
 // ---- ask ----

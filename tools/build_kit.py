@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assemble a ready-to-copy Offline Survival Kit from tools/kit-manifest.json.
 
-Run on an internet-connected Linux/macOS box (python3 stdlib only; plus pdftotext and node 18+ for the manuals index
+Run on an internet-connected Linux/macOS box (python3 stdlib only; plus pdftotext and node 22.12+ for the manuals index
 and Go, or a `pmtiles` binary, for the map). Examples:
 
   python3 tools/build_kit.py --check                 # show what would be downloaded / what is unpinned
@@ -862,7 +862,7 @@ def copy_code(out):
 def build_index(out, cache):
     """The manuals index of the kit: PDFs converted (cache: <cache>/converted, keyed by PDF content + converter),
     quality-gated, chunked and embedded with the kit's embedding model into www/docs/index.js + vectors.bin."""
-    for tool, pkg in (("pdftotext", "apt install poppler-utils"), ("node", "node 18+")):
+    for tool, pkg in (("pdftotext", "apt install poppler-utils"), ("node", "node 22.12 or newer")):
         if not shutil.which(tool):
             die(f"{tool} is needed to build the manuals index ({pkg})")
     subprocess.run([sys.executable, "-I", os.path.join(out, "tools", "build_index.py"), "--require-embeddings",

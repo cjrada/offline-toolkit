@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 from statistics import median
 
 CONVERTER = "pdftotext -bbox-layout + tools/convert_pdf.py"
-CONVERTER_VERSION = "1"    # bump whenever a change here changes the converted text: every PDF is converted again
+CONVERTER_VERSION = "2"    # bump whenever a change here changes the converted text: every PDF is converted again
 NS = "{http://www.w3.org/1999/xhtml}"
 
 HEADING_RATIO = 1.15       # a line this much taller than the body text is a heading
@@ -95,8 +95,17 @@ def run_pdftotext(path, run=subprocess.run):
 
 
 # ---------------------------------------------------------------- page text
+# Bullets that symbol fonts (Symbol, Wingdings) put in the Private Use Area: they are bullets, not garbling.
+PUA_BULLETS = dict.fromkeys(map(ord, "\uf0b7\uf0a7\uf0a8\uf0d8\uf0e0\uf06e\uf076\uf0fc\uf0f0\uf0de\uf02d"), "•")
+# Symbol-font signs, which such fonts also put at U+F000 + their code: degree, plus-minus, less/greater or equal, times.
+PUA_BULLETS.update({0xF0B0: "°", 0xF0B1: "±", 0xF0A3: "≤", 0xF0B3: "≥", 0xF0B4: "×"})
+# A line that is only a list marker: a bullet, "(8)", "c.", "2)", "4-9.", "iv.".
+MARKER = re.compile(r"^(?:[•▪●◦·*–-]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)]|\([0-9a-zA-Z]{1,4}\)|\d{1,2}-\d{1,3}\.?|[ivxIVX]{1,5}[.)])$")
+
+
 def clean(s):
-    # Ligatures (fi, fl, ...) and full-width forms to plain letters; TOC leader dots; spacing.
+    # Ligatures (fi, fl, ...) and full-width forms to plain letters; symbol-font bullets; TOC leader dots; spacing.
+    s = s.translate(PUA_BULLETS)
     s = "".join(unicodedata.normalize("NFKC", ch) if "\ufb00" <= ch <= "\ufb4f" or "\uff01" <= ch <= "\uff5e" else ch for ch in s)
     s = re.sub(r"(?:\s?\.){4,}", " ", s)
     return re.sub(r"[ \t\u00a0]+", " ", s).strip()
@@ -133,10 +142,34 @@ def is_furniture(ln, pg, repeated):
     return norm_furniture(ln["text"]) in repeated or bool(PAGE_NO.match(ln["text"].strip()))
 
 
+def merge_markers(blocks):
+    """A hanging-indent list item: its marker ("•", "(8)", "c.") is often a block of its own on the line's
+    baseline. Put the marker back at the start of the line to its right, so the item is one line (not a two-cell
+    table row)."""
+    # Matched by the top of the line, not its middle: some fonts report boxes that reach far below the text.
+    lines = [ln for bl in blocks for ln in bl]
+    gone = set()
+    for m in lines:
+        if not MARKER.match(clean(m["text"])): continue
+        h = height(m)
+        right = [ln for ln in lines if id(ln) not in gone and ln is not m and ln["x0"] >= m["x1"] - 1
+                 and ln["x0"] - m["x1"] <= 4 * h and abs(ln["y0"] - m["y0"]) <= 0.5 * h]
+        if right:
+            ln = min(right, key=lambda l: (abs(l["y0"] - m["y0"]), l["x0"]))
+            ln["text"], ln["x0"], ln["n"] = m["text"] + " " + ln["text"], m["x0"], ln["n"] + 1
+            gone.add(id(m))
+    return [b for b in ([ln for ln in bl if id(ln) not in gone] for bl in blocks) if b]
+
+
+def cell_block(bl):
+    # A table cell, or a column of cells: at most three lines, or only short lines. A column of prose has long lines.
+    return len(bl) <= 3 or all(ln["n"] <= 5 for ln in bl)
+
+
 def find_tables(blocks):
-    """Rows: lines of two or more different blocks on one baseline; a table: two or more such rows in a row.
+    """Rows: lines of two or more different cell blocks on one baseline; a table: two or more such rows in a row.
     -> [[row, ...]], row = [(block index, line)] sorted left to right."""
-    cand = [(bi, ln) for bi, bl in enumerate(blocks) for ln in bl if len(bl) <= 3 or ln["n"] <= 5]
+    cand = [(bi, ln) for bi, bl in enumerate(blocks) if cell_block(bl) for ln in bl]
     cand.sort(key=lambda c: (c[1]["y0"] + c[1]["y1"]) / 2)
     rows, cur = [], []
     for c in cand:
@@ -147,23 +180,30 @@ def find_tables(blocks):
             if cur: rows.append(cur)
             cur = [c]
     if cur: rows.append(cur)
-    good = []
+    tables, run, cols = [], [], []
+
+    def close():
+        if sum(len(r) >= 2 for r in run) >= 2: tables.append(list(run))
+        run.clear(); cols.clear()
+    over = lambda ln, c: ln["x0"] < c[1] and ln["x1"] > c[0]
     for r in rows:
         r = sorted(r, key=lambda c: c[1]["x0"])
-        cells = len({bi for bi, _ in r}) == len(r) and all(a[1]["x1"] <= b[1]["x0"] for a, b in zip(r, r[1:]))
-        good.append(r if len(r) >= 2 and cells else None)
-    tables, run = [], []
-    for r in good + [None]:
-        if r is not None and run:
-            prev = run[-1][0][1]
-            if r[0][1]["y0"] - prev["y1"] > 3 * height(prev):   # too far below: a new table
-                if len(run) >= 2: tables.append(run)
-                run = []
-        if r is None:
-            if len(run) >= 2: tables.append(run)
-            run = []
-        else:
+        if run and r[0][1]["y0"] - max(ln["y1"] for _, ln in run[-1]) > 3 * height(r[0][1]):
+            close()                                                  # too far below: a new table
+        if len(r) >= 2 and len({bi for bi, _ in r}) == len(r) and all(x[1]["x1"] <= y[1]["x0"] for x, y in zip(r, r[1:])):
+            if any(sum(over(ln, c) for c in cols) > 1 for _, ln in r):
+                close()                                              # cells across the columns so far: not this table
             run.append(r)
+            for _, ln in r:
+                c = next((c for c in cols if over(ln, c)), None)
+                if c: c[0], c[1] = min(c[0], ln["x0"]), max(c[1], ln["x1"])
+                else: cols.append([ln["x0"], ln["x1"]])
+        elif (run and len(r) == 1 and sum(over(r[0][1], c) for c in cols) == 1
+              and r[0][1]["y0"] - max(ln["y1"] for _, ln in run[-1]) <= 0.5 * height(r[0][1])):
+            run.append(r)                                            # a wrapped cell's next line, in one column
+        else:
+            close()
+    close()
     return tables
 
 
@@ -179,16 +219,31 @@ def render_table(rows):
             else:
                 cols.append([ln["x0"], ln["x1"]])
     cols.sort()
-    out, short = [], 0
-    for i, r in enumerate(rows):
+    base = []   # one entry per baseline: (cells, top, bottom)
+    for r in rows:
         cells = [""] * len(cols)
         for _, ln in r:
             k = next(j for j, c in enumerate(cols) if ln["x0"] < c[1] and ln["x1"] > c[0])
             cells[k] = (cells[k] + " " + clean(ln["text"])).strip()
-        short += sum(1 for c in cells if not c) > 0
+        base.append((cells, min(ln["y0"] for _, ln in r), max(ln["y1"] for _, ln in r)))
+    # Cells that wrap over several lines: when the gaps between baselines are of two kinds, the small ones are lines
+    # of one row and the large ones are between rows; a baseline with no first cell, set at line spacing (gap of at
+    # most half a line), also continues the row above.
+    gaps = [b[1] - a[2] for a, b in zip(base, base[1:])]
+    split = min(gaps) * 1.6 + 1 if gaps else 0
+    wrapped = bool(gaps) and max(gaps) > split
+    logical = []
+    for i, (cells, top, bottom) in enumerate(base):
+        if logical and ((wrapped and gaps[i - 1] <= split) or (not cells[0] and gaps[i - 1] <= 0.5 * (bottom - top))):
+            logical[-1] = [(x + " " + y).strip() for x, y in zip(logical[-1], cells)]
+        else:
+            logical.append(cells)
+    out, short = [], 0
+    for i, cells in enumerate(logical):
+        short += any(not c for c in cells)
         out.append("| " + " | ".join(c.replace("|", "/") for c in cells) + " |")
         if i == 0: out.append("|" + " --- |" * len(cols))
-    return "\n".join(out), short * 2 > len(rows)
+    return "\n".join(out), short * 2 > len(logical)
 
 
 def heading_levels(pages, body):
@@ -244,12 +299,14 @@ def reading_order(blocks, min_gutter=6.0):
 
 
 def is_orphan(text):
-    return len(text.split()) <= 3 and "\n" not in text
+    # A loose table cell; a list item ("(2) Redness.", "- Nuts") is not one.
+    return len(text.split()) <= 3 and "\n" not in text and not MARKER.match(text.split()[0]) and not text.startswith("- ")
 
 
 def page_markdown(pg, body, levels, repeated):
     """-> (markdown, problems) for one page."""
-    blocks = reading_order([b for b in ([ln for ln in bl if not is_furniture(ln, pg, repeated)] for bl in pg["blocks"]) if b])
+    blocks = [b for b in ([dict(ln) for ln in bl if not is_furniture(ln, pg, repeated)] for bl in pg["blocks"]) if b]
+    blocks = reading_order(merge_markers(blocks))
     tables, problems = find_tables(blocks), []
     in_table = {id(ln): ti for ti, t in enumerate(tables) for r in t for _, ln in r}
     first_block = {ti: min(bi for r in t for bi, _ in r) for ti, t in enumerate(tables)}
@@ -277,7 +334,7 @@ def page_markdown(pg, body, levels, repeated):
         j = i
         while j < len(parts) and parts[j][0] == "para" and is_orphan(parts[j][1]): j += 1
         run = parts[i:j]
-        if len(run) >= 6 and sum(bool(re.search(r"\d", t)) for _, t in run) * 2 >= len(run):
+        if len(run) >= 6 and sum(bool(re.search(r"\d", t)) for _, t in run) * 2 >= len(run):   # cells of numbers
             problems.append({"problem": "broken-table", "detail": " / ".join(t for _, t in run[:6])[:80]})
             i = j; continue
         out.extend(parts[i:max(j, i + 1)]); i = max(j, i + 1)

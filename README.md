@@ -179,7 +179,7 @@ www/index.html               home page
 www/docs/                    Ask-the-Manuals (RAG): index.js + vectors.bin (built), index-report.json (quality gate), rag.js, pdf/, notes/,
                              lib/pdf.js, embed/ (the fixed embedding model, ~70 MB, and embedding.json)
 www/maps/                    australia.pmtiles (2.2 GB, all of Australia to street level) + MapLibre viewer, fonts, sprites
-tools/build_index.py         rebuild the manuals index (needs python3 + pdftotext, node to embed; only for rebaking)
+tools/build_index.py         rebuild the manuals index (needs python3 + pdftotext, node 22.12+ to embed; only for rebaking)
 tools/convert_pdf.py         PDF -> clean Markdown pages + the quality gate (used by build_index.py)
 tools/pick-model.sh / .ps1   automatic model choice used by start.sh / start.bat
 tools/build_kit.py           builds the whole kit from tools/kit-manifest.json (hash-pinned downloads)
@@ -340,7 +340,7 @@ lists with the same tile schema major version (`tiles_major`), or the next newes
 so an old date in the manifest never breaks a build.
 
 ### Checking the AI's answers (reliability eval)
-`tools/llm_eval.mjs` (node 18+, no dependencies) asks the kit's AI the 72 questions in
+`tools/llm_eval.mjs` (node 22.12+, no dependencies) asks the kit's AI the 72 questions in
 `tools/llm-eval-cases.json` (48 Ask the Manuals, 24 Chat) the same way the pages ask them, and scores each answer
 with plain rules (there is no AI judge). Each answer is a **pass**, **needs review** (a `forbid` phrase such as
 "tourniquet" appears; "do not use a tourniquet" is fine, and a person decides) or a **fail**. Every answer is saved

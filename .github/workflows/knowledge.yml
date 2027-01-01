@@ -74,20 +74,44 @@ jobs:
 
       - name: Build the index of each tier
         run: |
+          # Every tier is attempted, so one failure still leaves the others' reports; the step fails if any did.
+          rc=0
           for tier in small medium large; do
             echo "::group::$tier"
             "$RUNNER_TEMP/venv/bin/python" tools/build_kit.py --tier "$tier" --index-only --frozen \
-              --out "$WORK/kit-$tier" --cache "$WORK/cache"
+              --out "$WORK/kit-$tier" --cache "$WORK/cache" || { rc=1; echo "::error::the $tier index failed to build"; }
             echo "::endgroup::"
           done
-          # Only the index and what the page and the eval need to read it; the download cache goes.
-          find "$WORK/cache" -mindepth 1 -maxdepth 1 ! -name converted -exec rm -rf {} +
+          exit $rc
+
+      - name: Collect the indexes and gate reports
+        if: always()
+        run: |
+          # Whatever exists: a tier that failed early has no report, the others still do.
           for tier in small medium large; do
+            [ -d "$WORK/kit-$tier/www/docs" ] || continue
             mkdir -p "$WORK/out/$tier"
             cp -r "$WORK/kit-$tier/www/docs" "$WORK/out/$tier/docs"
-            cp "$WORK/kit-$tier/KIT-INFO.json" "$WORK/out/$tier/"
+            cp "$WORK/kit-$tier/KIT-INFO.json" "$WORK/out/$tier/" 2>/dev/null || true
             rm -rf "$WORK/out/$tier/docs/pdf" "$WORK/out/$tier/docs/lib"
           done
+          # The cache keeps only converted text some tier used now (PDF hash + converter key), so it does not grow
+          # with every old PDF version and converter; the download cache is not kept.
+          python3 - "$WORK" <<'EOF'
+          import glob, hashlib, json, os, sys
+          work = sys.argv[1]
+          keep = set()
+          for p in glob.glob(os.path.join(work, "kit-*", "www", "docs", "index-report.json")):
+              rep = json.load(open(p))
+              key = hashlib.sha256(json.dumps(rep["manifest"]["converter"], sort_keys=True).encode()).hexdigest()[:12]
+              keep |= {f"{d['sha256']}-{key}.json" for d in rep["documents"] if d.get("sha256")}
+          conv = os.path.join(work, "cache", "converted")
+          if keep and os.path.isdir(conv):
+              for f in os.listdir(conv):
+                  if f not in keep:
+                      os.remove(os.path.join(conv, f)); print("pruned", f)
+          EOF
+          find "$WORK/cache" -mindepth 1 -maxdepth 1 ! -name converted -exec rm -rf {} + 2>/dev/null || true
 
       - name: Quality gate report
         if: always()
@@ -97,9 +121,9 @@ jobs:
           work = sys.argv[1]
           print("## Manuals index: quality gate\n")
           for tier in ("small", "medium", "large"):
-              p = os.path.join(work, "out", tier, "docs", "index-report.json")
+              p = os.path.join(work, f"kit-{tier}", "www", "docs", "index-report.json")
               if not os.path.exists(p):
-                  print(f"**{tier}**: no report (the build failed)\n"); continue
+                  print(f"**{tier}**: no report (the build failed before the index)\n"); continue
               rep = json.load(open(p)); m = rep["manifest"]
               print(f"**{tier}** · converter {m['converter']['name']} v{m['converter']['version']} (poppler {m['converter']['poppler']}) · "
                     f"chunks {m['chunking']['chunk_chars']}/{m['chunking']['overlap_chars']} · "
@@ -116,11 +140,12 @@ jobs:
           EOF
 
       - name: Save the indexes and gate reports (artifact)
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: knowledge-${{ github.run_id }}
           path: ${{ env.WORK }}/out
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
   eval:

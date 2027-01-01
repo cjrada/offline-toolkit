@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Build time: embed every passage of the manuals index with the kit's fixed embedding model, using the page's own
-// code (www/docs/embed.js) and the model files in the kit. Called by tools/build_index.py; node 18+, no npm packages.
+// code (www/docs/embed.js) and the model files in the kit. Called by tools/build_index.py; node 22.12+ (build_index.py checks), no npm packages.
 //
 //   node tools/embed_index.mjs --docs <kit>/www/docs --chunks chunks.json
 //

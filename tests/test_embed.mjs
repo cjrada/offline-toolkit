@@ -55,6 +55,9 @@ await test("the page checks the manifest before reading vectors.bin and says whe
   assert.ok(check > 0 && read > check, "checked first");
   assert.match(js, /vectorProblem\(index\.manifest, cfg, n, buf\.byteLength\)/, "and the size once read");
   assert.match(js, /"keyword search only: " \+ why/);
+  assert.equal((js.match(/await loadVectors\(\)/g) || []).length, 1, "the vectors and model load once, at page load");
+  const add = js.slice(js.indexOf('$("add").onchange'), js.indexOf("// ---- ask"));
+  assert.ok(add.includes("await load();") && !add.includes("loadVectors"), "adding a PDF re-indexes without reloading the model");
   assert.match(js, /search\(ix, q, \{maxChars: sourceBudget\(ctx, q\), qvec: await questionVector\(q\)\}\)/);
 });
 

@@ -193,6 +193,19 @@ def build(notes_dir=NOTES_DIR, pdf_dir=PDF_DIR, rules=None, titles=None, read_pd
     return {"docs": docs, "chunks": out, "manifest": manifest}, dropped, report
 
 
+NODE_MIN = (22, 12)   # tested; node 18 cannot load the kit's ES modules (.js files without "type": "module")
+
+
+def check_node(run=subprocess.run):
+    try:
+        v = run(["node", "-p", "process.versions.node"], capture_output=True, text=True).stdout.strip()
+        got = tuple(int(x) for x in v.split(".")[:2])
+    except (OSError, ValueError):
+        raise SystemExit("node is needed to embed the index (node %d.%d or newer)" % NODE_MIN)
+    if got < NODE_MIN:
+        raise SystemExit(f"node {v} is too old to embed the index: node {NODE_MIN[0]}.{NODE_MIN[1]} or newer is needed")
+
+
 def embed(index, docs_dir, run=subprocess.run):
     """Embed every chunk with the kit's embedding model (tools/embed_index.mjs, the same code and model the page
     uses for questions). Writes <docs_dir>/vectors.bin and fills index["manifest"]. -> True, or False when the kit
@@ -200,6 +213,7 @@ def embed(index, docs_dir, run=subprocess.run):
     cfg = os.path.join(docs_dir, "embed", "embedding.json")
     if not os.path.exists(cfg):
         return False
+    check_node(run)
     tmp = os.path.join(docs_dir, ".chunks.json")
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(index["chunks"], fh, ensure_ascii=False)

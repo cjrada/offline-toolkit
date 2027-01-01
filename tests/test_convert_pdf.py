@@ -226,6 +226,69 @@ class QualityGate(unittest.TestCase):
         self.assertEqual((g["status"], len(g["pages"]), g["problems"][0]["page"]), ("flagged", 1, 1))
 
 
+class RealLayouts(unittest.TestCase):
+    """Layouts behind the false "broken-table" flags of the first run on the real manuals (FM 4-25.11 p19-20,
+    USMC p27/29/111, Ready.gov p13-15): their text must stay, as list items and prose, with no problem."""
+
+    def convert(self, *blocks):
+        p = convert_pdf.to_pages([page(*blocks)])[0]
+        self.assertEqual(p["problems"], [], p["md"])
+        self.assertEqual(convert_pdf.gate([p])["problems"], [])
+        return p["md"]
+
+    def test_hanging_bullets_and_labels_are_list_items(self):
+        items = ["Check for open fractures by looking for bleeding or bone.", "Check for possible head injury and",
+                 "Inspect mouth, tongue, and teeth.", "Check pelvis for stability and pain."]
+        blocks = []
+        for i, (mark, t) in enumerate(zip(["•", "(8)", "-", "c."], items)):
+            blocks += [[line(70, 100 + 30 * i, mark)], [line(90, 100 + 30 * i, t), line(90, 113 + 30 * i, "then treat it as shown here.")]]
+        md = self.convert([line(50, 60, "Check the casualty for the injuries listed below, in this order, every time.")], *blocks)
+        self.assertIn("- Check for open fractures by looking for bleeding or bone. then treat it as shown here.", md)
+        self.assertIn("(8) Check for possible head injury and then treat it as shown here.", md)
+        self.assertIn("c. Check pelvis for stability and pain.", md)
+        self.assertNotIn("|", md)
+
+    def test_symbol_font_bullets_are_bullets_not_garbling(self):
+        md = self.convert(*[[line(70, 100 + 15 * i, "\uf0b7"), line(90, 100 + 15 * i, f"Item {i} of the packing list for a flood kit")] for i in range(8)])
+        self.assertEqual(md.count("- Item"), 8, md)
+
+    def test_short_list_items_are_not_orphaned_cells(self):
+        md = self.convert([line(50, 60, "Signs of infection at a wound include any of the following, watch for them:")],
+                          *[[line(70, 90 + 15 * i, t)] for i, t in enumerate(["(2) Redness.", "(3) Swelling.", "(4) Nausea.", "(5) Headache.", "(6) Fever.", "(7) Vomiting."])])
+        self.assertIn("(4) Nausea.", md)
+
+    def test_two_prose_columns_with_short_lines_are_not_a_table(self):
+        left = [line(50, 100, "Build on ground that is"), line(50, 113, "not subject to flooding."), line(50, 126, "Keep drains clear so water"), line(50, 139, "can flow away from the house")]
+        right = [line(310, 100, "Learn the warning signs of a"), line(310, 113, "Recognize landslide warning signs,"), line(310, 126, "such as new cracks in plaster"), line(310, 139, "and tilting trees or poles")]
+        md = self.convert(left + [line(50, 152, "and does not back up into the yard.")], right + [line(310, 152, "and leave at once if you see them.")])
+        self.assertIn("Build on ground that is not subject to flooding. Keep drains clear", md)
+        self.assertLess(md.index("not subject to flooding"), md.index("Recognize landslide"))
+
+    def test_caption_between_two_tables_is_not_a_wrapped_cell(self):
+        # USMC p152: "(d) Betadine solution." a blank line below a one-row table, then a table with other columns.
+        row = lambda y, xs, ts: [[line(x, y, t)] for x, t in zip(xs, ts)]
+        md = self.convert(*row(100, (80, 150, 250, 380), ("PERCENT", "CLEAR WATER", "CLOUDY WATER", "COLD WATER")),
+                          *row(114, (100, 155, 260, 385), ("2%", "5GTTS/30 MIN", "10GTTS/30 MIN", "8GTTS/60 MIN")),
+                          [line(150, 141, "(d) Betadine.")],
+                          *row(169, (85, 195, 318), ("CLEAR WATER", "CLOUDY WATER", "COLD WATER")),
+                          *row(183, (90, 200, 318), ("8GTTS/30 MIN", "16GTTS/30 MIN", "8GTTS/60 MIN")))
+        self.assertIn("| 2% | 5GTTS/30 MIN | 10GTTS/30 MIN | 8GTTS/60 MIN |", md)
+        self.assertIn("| 8GTTS/30 MIN | 16GTTS/30 MIN | 8GTTS/60 MIN |", md)
+        self.assertIn("(d) Betadine.", md)
+        self.assertFalse([ln for ln in md.splitlines() if "Betadine" in ln and ln.startswith("|")], md)
+
+    def test_row_across_the_columns_ends_the_table_and_stays_prose(self):
+        # USMC p96: label/text pairs whose text column moves left; no grid to rebuild, so the text stays as prose.
+        md = self.convert([line(108, 100, "Heavy bleeding:")], [line(252, 100, "Usually treated by direct pressure, if a"), line(252, 111, "tourniquet is required, reassess it often.")],
+                          [line(108, 140, "Contusion:")], [line(180, 140, "Apply ice for the first two days to limit swelling")])
+        self.assertIn("Apply ice for the first two days", md)
+        self.assertIn("Usually treated by direct pressure", md)
+
+    def test_symbol_font_degree_sign_is_not_garbling(self):
+        md = self.convert([line(50, 100 + 13 * i, f"({i}) 98\uf0b0-95\uf0b0 F: shivering, clumsy hands and slurred speech") for i in range(6)])
+        self.assertIn("98°-95° F", md)
+
+
 class Chunks(unittest.TestCase):
     def build(self, pages, cache=None, chunk=None):
         doc = {"converter": convert_pdf.converter_info(FakeRun({})), "pdf_sha256": "a" * 64,
@@ -282,6 +345,7 @@ class Manifest(unittest.TestCase):
         seen = []
 
         def run(cmd, **kw):
+            if cmd[1] == "-p": return subprocess.CompletedProcess(cmd, 0, "22.12.0\n", "")
             seen.append(cmd); chunks = json.loads(read(cmd[cmd.index("--chunks") + 1]))
             self.assertEqual(chunks, index["chunks"], "every chunk, in index order")
             return subprocess.CompletedProcess(cmd, 0, json.dumps(res), "")
@@ -290,7 +354,10 @@ class Manifest(unittest.TestCase):
             os.makedirs(os.path.join(t, "embed")); open(os.path.join(t, "embed", "embedding.json"), "w").close()
             self.assertTrue(build_index.embed(index, t, run=run))
             self.assertEqual(os.listdir(t), ["embed"], "the chunk list is removed")
-            self.assertFalse(build_index.embed(index, t, run=lambda c, **k: subprocess.CompletedProcess(c, 3, "", "")), "model files missing")
+            self.assertFalse(build_index.embed(index, t, run=lambda c, **k: subprocess.CompletedProcess(c, 3, "22.12.0", "")), "model files missing")
+            for old in ("18.19.0", "22.11.0"):
+                with self.assertRaisesRegex(SystemExit, f"node {old} is too old to embed the index: node 22.12 or newer"):
+                    build_index.embed(index, t, run=lambda c, v=old, **k: subprocess.CompletedProcess(c, 0, v + "\n", ""))
         self.assertEqual(seen[0][:2], ["node", os.path.join(build_index.ROOT, "tools", "embed_index.mjs")])
         self.assertEqual(index["manifest"]["embedding"], res["embedding"]); self.assertEqual(index["manifest"]["vectors"], res["vectors"])
 
