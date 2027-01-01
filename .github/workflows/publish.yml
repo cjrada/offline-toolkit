@@ -166,7 +166,7 @@ jobs:
           echo "sha256 $sha  $name ($size bytes)"
           { echo "zip_name=$name"; echo "zip_path=$WORK/$name"; echo "sha256=$sha"; echo "size=$size"; } >> "$GITHUB_OUTPUT"
 
-      - name: Hand the zip to the publish job
+      - name: "${{ inputs.test_build && 'Test build: upload the kit zip (7-day artifact)' || 'Hand the zip to the publish job' }}"
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -705,7 +705,7 @@ jobs:
   # Runs even when build/publish were skipped (refs other than main / v*), failed or were cancelled.
   # No environment, no permissions, no secrets, no checkout: only job outputs and the github context.
   summary:
-    name: "summary · ${{ inputs.tier || 'small' }} · ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'dry run' || 'publish' }}"
+    name: "summary · ${{ inputs.test_build && 'small · TEST BUILD, not published' || format('{0} · {1}', inputs.tier || 'small', (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'dry run' || 'publish') }}"
     needs: [build, publish]
     if: always() && github.repository == 'cjrada/offline-toolkit'
     runs-on: ubuntu-24.04
